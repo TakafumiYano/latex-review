@@ -1,6 +1,6 @@
 {
   "name": "latex-comment-studio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "PDFにコメントし、CodexでLaTeX原稿を修正するローカルアプリ",

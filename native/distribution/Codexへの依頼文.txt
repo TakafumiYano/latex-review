@@ -1,5 +1,5 @@
 【友人の方へ】
-ZIPを展開し、Codexで展開後の「LaTeX-Review-0.3.0-AppleSilicon」フォルダを作業フォルダとして開いてください。
+ZIPを展開し、Codexで展開後の「LaTeX-Review-0.3.1-AppleSilicon」フォルダを作業フォルダとして開いてください。
 下の依頼文を、そのCodexのチャットへ貼り付けてください。
 ログインやmacOSの許可画面が出た場合は、ご自身で操作してください。
 

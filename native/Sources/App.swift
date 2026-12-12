@@ -53,6 +53,11 @@ struct LaTeXReviewApplication: App {
                 Button("原稿のGit管理…") { model.openGitPanel() }
                     .keyboardShortcut("g", modifiers: [.command, .shift])
                     .disabled(model.state?.project == nil || model.showingGit || model.showingSource || model.showingProjectExport)
+                Divider()
+                Button("共同編集の使い方…") { CollaborationGuideWindow.show() }
+            }
+            CommandGroup(replacing: .help) {
+                Button("共同編集の使い方…") { CollaborationGuideWindow.show() }
             }
         }
     }

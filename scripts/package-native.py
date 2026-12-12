@@ -2,6 +2,7 @@
 """Package a built native app and the recipient's Codex setup instructions."""
 import argparse
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,9 +32,9 @@ def main():
         for name in ["はじめに.txt", "Codexへの依頼文.txt", "CODEX_SETUP.md", "AGENTS.md.template"]:
             content = (docs / name).read_text()
             content = content.replace("LaTeX Review.app", app.name)
-            content = content.replace("LaTeX-Review-0.3.0-AppleSilicon", archive.stem)
+            content = re.sub(r"LaTeX-Review-\d+\.\d+\.\d+-AppleSilicon", lambda _: archive.stem, content)
             content = content.replace("Application Support/LaTeX Review", f"Application Support/{support}")
-            content = content.replace("LaTeX レビュー 0.3.0", f"LaTeX レビュー {version}")
+            content = re.sub(r"LaTeX レビュー \d+\.\d+\.\d+", lambda _: f"LaTeX レビュー {version}", content)
             if support != "LaTeX Review":
                 content += "\nこのGit機能版は既存版と別名で配置し、設定・サンプルも別の保存先を使います。同じ原稿を両アプリで同時に編集しないでください。\n"
             (package / ("AGENTS.md" if name.endswith(".template") else name)).write_text(content)

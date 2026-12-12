@@ -433,6 +433,9 @@ struct GitReviewSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { CollaborationGuideWindow.show() } label: {
+                Label("共同編集の使い方", systemImage: "questionmark.circle")
+            }.accessibilityIdentifier("git.collaborationGuide")
             Button("閉じる") { model.closeGitPanel() }.keyboardShortcut(.cancelAction)
                 .disabled(model.gitWorking).accessibilityIdentifier("git.close")
         }.padding(16)
