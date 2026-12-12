@@ -5,6 +5,7 @@ import SwiftUI
 final class ReviewAppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = DiagnosticsStore.shared
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -14,6 +15,7 @@ final class ReviewAppDelegate: NSObject, NSApplicationDelegate {
         quitting = true
         Task { @MainActor in
             await ReviewModel.shared.stop()
+            DiagnosticsStore.shared.markCleanExit()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -58,6 +60,8 @@ struct LaTeXReviewApplication: App {
             }
             CommandGroup(replacing: .help) {
                 Button("共同編集の使い方…") { CollaborationGuideWindow.show() }
+                Divider()
+                Button("診断情報を書き出す…") { DiagnosticsWindow.show() }
             }
         }
     }

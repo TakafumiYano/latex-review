@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError, isInside, safePath, readJSON, writeJSON, findExecutable, listInputs, sourceFingerprint, validateAnchor, findQuoteMatches, excerptAt, runProcess, terminateProcess, codexPublicEvent } from './lib/backend.mjs';
 import { prepareProjectExport, createProjectArchive } from './lib/project-export.mjs';
 import { gitStatus, gitDiff, gitInit, gitCommit, gitCreateBranch, gitSwitchBranch } from './lib/project-git.mjs';
+import { defaultDiagnostics, instrumentRequest, recordDiagnostic, withDiagnosticContext } from './lib/diagnostics.mjs';
 
 const defaultAppRoot = path.dirname(fileURLToPath(import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.wasm': 'application/wasm', '.ttf': 'font/ttf' };
@@ -34,6 +35,7 @@ export function validateRequestOrigin(req, port) {
 }
 
 export async function createReviewServer(options = {}) {
+  const diagnostics = options.diagnostics || defaultDiagnostics();
   const appRoot = await fs.realpath(options.appRoot || defaultAppRoot);
   const demoRoot = path.resolve(options.demoRoot || path.join(appRoot, 'examples/demo'));
   const appSettingsDir = options.settingsDir
@@ -190,13 +192,21 @@ export async function createReviewServer(options = {}) {
     job = { id: randomUUID(), type, status: 'running', phase: type === 'build' ? 'PDFを生成しています' : 'Codexに接続しています', log: [], summary: '', error: null, startedAt: new Date().toISOString() };
     const currentJob = job;
     activeJob = currentJob;
-    activeWork = Promise.resolve().then(() => work(currentJob)).then(() => {
-      if (currentJob.status === 'running') { currentJob.status = 'completed'; currentJob.phase = type === 'build' ? 'PDFを更新しました' : '修正したPDFを確認してください'; }
-    }).catch(async error => {
-      if (currentJob.status !== 'cancelled') { currentJob.status = 'failed'; currentJob.phase = '処理を完了できませんでした'; currentJob.error = error.message; log(error.message); }
-      for (const comment of comments) if (comment.status === 'running') { comment.status = currentJob.status === 'cancelled' ? 'open' : 'failed'; comment.result = currentJob.status === 'cancelled' ? '処理を中止しました。原稿の変更が途中まで反映されている場合があります。' : error.message; }
-      await saveComments().catch(() => {});
-    }).finally(() => { child = null; activeJob = null; currentJob.finishedAt = new Date().toISOString(); });
+    const started = performance.now();
+    withDiagnosticContext({ logger: diagnostics, job_id: currentJob.id }, () => {
+      recordDiagnostic('job.started', { operation: type });
+      activeWork = Promise.resolve().then(() => work(currentJob)).then(() => {
+        if (currentJob.status === 'running') { currentJob.status = 'completed'; currentJob.phase = type === 'build' ? 'PDFを更新しました' : '修正したPDFを確認してください'; }
+      }).catch(async error => {
+        if (currentJob.status !== 'cancelled') { currentJob.status = 'failed'; currentJob.phase = '処理を完了できませんでした'; currentJob.error = error.message; log(error.message); }
+        for (const comment of comments) if (comment.status === 'running') { comment.status = currentJob.status === 'cancelled' ? 'open' : 'failed'; comment.result = currentJob.status === 'cancelled' ? '処理を中止しました。原稿の変更が途中まで反映されている場合があります。' : error.message; }
+        await saveComments().catch(() => {});
+      }).finally(() => {
+        child = null; activeJob = null; currentJob.finishedAt = new Date().toISOString();
+        recordDiagnostic(`job.${currentJob.status}`, { operation: type, duration_ms: performance.now() - started,
+          result: currentJob.status === 'completed' ? 'success' : currentJob.status === 'cancelled' ? 'cancelled' : 'error' });
+      });
+    });
     return currentJob;
   }
 
@@ -210,6 +220,7 @@ export async function createReviewServer(options = {}) {
     const executable = executables[engine];
     if (!executable) throw new Error('LaTeXコンパイラが見つかりません。TectonicまたはTeX Liveのlatexmkをインストールしてください。');
     const id = randomUUID();
+    recordDiagnostic('build.started', { build_id: id, engine });
     const directory = `.latex-review/build/${id}`;
     const outdir = await safePath(project.root, directory, { mustExist: false });
     await fs.mkdir(outdir, { recursive: true });
@@ -224,7 +235,7 @@ export async function createReviewServer(options = {}) {
       args = [...(hasConfig.some(Boolean) ? [] : ['-pdf']), '-synctex=1', '-interaction=nonstopmode', '-halt-on-error', `-outdir=${outdir}`, project.mainFile];
     }
     checkCancelled(currentJob);
-    const result = await runner(executable, args, { cwd: project.root, onProcess: process => { child = process; if (currentJob.status === 'cancelled') terminateProcess(process); }, timeout: 300000 });
+    const result = await runner(executable, args, { diagnosticRole: 'tex', cwd: project.root, onProcess: process => { child = process; if (currentJob.status === 'cancelled') terminateProcess(process); }, timeout: 300000 });
     checkCancelled(currentJob);
     if (result.code !== 0) {
       const diagnostic = (result.stdout + '\n' + result.stderr).replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-6000);
@@ -241,6 +252,7 @@ export async function createReviewServer(options = {}) {
     if (await sourceFingerprint(project.root, project.files) !== inputFingerprint) throw new Error('コンパイル中に原稿または図表が変更されました。以前のPDFを表示しています。もう一度PDFを生成してください。');
     project.build = { id, directory, pdfFile, fingerprint: inputFingerprint, mainFile: project.mainFile, engine: project.engine, createdAt: new Date().toISOString() };
     await saveProject();
+    recordDiagnostic('build.completed', { build_id: id, engine, result: 'success' });
     log('PDFを更新しました。');
     // Only the current successful build is retained. Failed builds remain available for diagnostics.
     if (previous?.directory && previous.directory !== directory && /^\.latex-review\/build\/[a-f0-9-]+$/.test(previous.directory)) {
@@ -269,7 +281,7 @@ export async function createReviewServer(options = {}) {
     let codexError = null;
     log(`${selected.length}件のコメントをCodexに送りました。`);
     checkCancelled(currentJob);
-    const result = await runner(executables.codex, args, { cwd: project.root, input, onProcess: process => { child = process; if (currentJob.status === 'cancelled') terminateProcess(process); }, timeout: 900000, onLine: line => {
+    const result = await runner(executables.codex, args, { diagnosticRole: 'codex', cwd: project.root, input, onProcess: process => { child = process; if (currentJob.status === 'cancelled') terminateProcess(process); }, timeout: 900000, onLine: line => {
       const event = codexPublicEvent(line);
       if (!event) return;
       if (event.phase) currentJob.phase = event.phase;
@@ -296,7 +308,7 @@ export async function createReviewServer(options = {}) {
     res.end(data);
   }
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => instrumentRequest(req, res, diagnostics, async () => {
     let locked = false;
     const json = (value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
     try {
@@ -439,7 +451,7 @@ export async function createReviewServer(options = {}) {
       if (!res.headersSent) json({ error: error instanceof HttpError ? error.message : (error.code === 'ENOENT' ? 'ファイルが見つかりません。' : error.message || '処理に失敗しました。') }, error.status || (error.code === 'ENOENT' ? 404 : 500));
       else res.end();
     } finally { if (locked) mutation = false; }
-  });
+  }));
 
   let initialRoot = options.projectRoot;
   if (!initialRoot) { const settings = await readJSON(appSettingsFile, {}).catch(() => ({})); initialRoot = settings.root || demoRoot; }

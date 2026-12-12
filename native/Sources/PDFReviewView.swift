@@ -162,6 +162,8 @@ struct PDFReviewView: NSViewRepresentable {
         container.regionOverlay.isEnabled = selectionMode == .region && interactionsEnabled
         container.regionOverlay.needsDisplay = true
         if container.pdfView.document !== document {
+            let fields: [String: Any] = ["build_id": buildID ?? "", "result": "started"]
+            DiagnosticsStore.shared.record("pdf.replaced", fields: fields)
             let page = container.pdfView.currentPage.flatMap { current in
                 container.pdfView.document.flatMap { PDFReviewGeometry.pageIndex(of: current, in: $0) }
             }
@@ -176,6 +178,7 @@ struct PDFReviewView: NSViewRepresentable {
             }
             coordinator.annotationSignature = ""
             coordinator.lastSelectionSignature = ""
+            DiagnosticsStore.shared.record("pdf.replaced", fields: ["build_id": buildID ?? "", "result": "completed"])
         }
         coordinator.updateAnnotations()
         navigation.scheduleRefresh()
@@ -228,7 +231,10 @@ struct PDFReviewView: NSViewRepresentable {
                 guard let self, let document,
                       self.container?.pdfView.document === document,
                       self.parent.document === document,
-                      self.parent.buildID == buildID else { return }
+                      self.parent.buildID == buildID else {
+                    DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["build_id": buildID ?? "", "reason": "stale_document"])
+                    return
+                }
                 self.captureTextSelection(force: false)
             }
         }
@@ -243,23 +249,39 @@ struct PDFReviewView: NSViewRepresentable {
         }
 
         func captureTextSelection(force: Bool) {
+            let actionID = UUID().uuidString
+            var finished = false
+            defer {
+                if !finished { DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "empty_selection"]) }
+            }
+            DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "text", "result": "started", "build_id": parent.buildID ?? ""])
             guard parent.interactionsEnabled,
                   let view = container?.pdfView, let document = view.document,
                   parent.document === document,
                   let selection = view.currentSelection,
                   let quote = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return }
             guard selection.pages.count == 1, let page = selection.pages.first else {
+                finished = true
+                DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "multiple_pages"])
                 parent.onError("ページをまたぐ場合は、ページごとにコメントを付けてください。")
                 return
             }
-            guard let index = PDFReviewGeometry.pageIndex(of: page, in: document) else { return }
+            guard let index = PDFReviewGeometry.pageIndex(of: page, in: document) else {
+                finished = true
+                DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "invalid_page"])
+                return
+            }
             let bounds = page.bounds(for: .mediaBox)
             var rects = selection.selectionsByLine().compactMap { PDFReviewGeometry.normalizedRect($0.bounds(for: page), pageBounds: bounds) }
             if rects.isEmpty, let rect = PDFReviewGeometry.normalizedRect(selection.bounds(for: page), pageBounds: bounds) { rects = [rect] }
             guard !rects.isEmpty else { return }
             let number = index + 1
             let signature = "\(parent.buildID ?? "")|\(number)|\(quote)|\(rects)"
-            if !force && signature == lastSelectionSignature { return }
+            if !force && signature == lastSelectionSignature {
+                finished = true
+                DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "text", "result": "completed", "page": number, "build_id": parent.buildID ?? ""])
+                return
+            }
             lastSelectionSignature = signature
             var anchor = ReviewAnchor(kind: "text", page: number, rects: rects, quote: quote, buildId: parent.buildID,
                                       pageWidth: bounds.width, pageHeight: bounds.height, rotation: page.rotation)
@@ -267,23 +289,32 @@ struct PDFReviewView: NSViewRepresentable {
                 anchor.before = String(fullText[..<range.lowerBound].suffix(100))
                 anchor.after = String(fullText[range.upperBound...].prefix(100))
             }
-            parent.onSelection(anchor, nil)
+            ReviewDiagnosticContext.$actionID.withValue(actionID) { parent.onSelection(anchor, nil) }
+            finished = true
+            DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "text", "result": "completed", "page": number, "build_id": parent.buildID ?? ""])
         }
 
         func captureRegion(page: PDFPage, rect: NSRect) {
+            let actionID = UUID().uuidString
+            DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "region", "result": "started", "build_id": parent.buildID ?? ""])
             guard parent.interactionsEnabled, let document = container?.pdfView.document,
                   parent.document === document,
                   let index = PDFReviewGeometry.pageIndex(of: page, in: document),
-                  let normalized = PDFReviewGeometry.normalizedRect(rect, pageBounds: page.bounds(for: .mediaBox)) else { return }
+                  let normalized = PDFReviewGeometry.normalizedRect(rect, pageBounds: page.bounds(for: .mediaBox)) else {
+                DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "invalid_page"])
+                return
+            }
             let bounds = page.bounds(for: .mediaBox)
             let anchor = ReviewAnchor(kind: "region", page: index + 1,
                                       rects: [normalized], buildId: parent.buildID,
                                       pageWidth: bounds.width, pageHeight: bounds.height, rotation: page.rotation)
             guard let image = PDFReviewGeometry.pngDataURL(page: page, rect: rect) else {
+                DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "unknown"])
                 parent.onError("選択した範囲の画像を作成できませんでした。範囲を選び直してください。")
                 return
             }
-            parent.onSelection(anchor, image)
+            ReviewDiagnosticContext.$actionID.withValue(actionID) { parent.onSelection(anchor, image) }
+            DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "region", "result": "completed", "page": index + 1, "build_id": parent.buildID ?? ""])
         }
 
         func removeAnnotations() {

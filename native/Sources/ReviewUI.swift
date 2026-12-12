@@ -9,6 +9,7 @@ struct ReviewRootView: View {
     @State private var selectionMode: PDFReviewSelectionMode = .text
     @State private var commentFilter: ReviewCommentFilter = .active
     @State private var logsExpanded = false
+    @State private var diagnosticsNotice = DiagnosticsStore.shared.previousSessionNotice
 
     private var project: ReviewProject? { model.state?.project }
     private var comments: [ReviewComment] { model.state?.comments ?? [] }
@@ -34,6 +35,19 @@ struct ReviewRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let notice = diagnosticsNotice {
+                HStack(spacing: 12) {
+                    Image(systemName: "stethoscope")
+                    Text(notice).font(.callout)
+                    Spacer()
+                    Button("診断情報を確認") { DiagnosticsWindow.show() }
+                    Button { diagnosticsNotice = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).accessibilityLabel("診断案内を閉じる")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Color.accentColor.opacity(0.07))
+                .accessibilityIdentifier("diagnostics.notice")
+            }
             if let error = model.errorMessage {
                 errorPanel(error)
             }
@@ -123,6 +137,7 @@ struct ReviewRootView: View {
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.orange)
                 Spacer(minLength: 8)
+                Button("診断情報") { DiagnosticsWindow.show() }.controlSize(.small)
                 if model.backendRecoveryNeeded {
                     Button("再接続") { model.restartBackend() }
                         .controlSize(.small)

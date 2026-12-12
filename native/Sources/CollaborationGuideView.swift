@@ -8,6 +8,7 @@ enum CollaborationGuideWindow {
     private static var window: NSWindow?
 
     static func show() {
+        DiagnosticsStore.shared.record("ui.action", fields: ["operation": "guide.open"])
         if let window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)

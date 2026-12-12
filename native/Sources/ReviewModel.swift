@@ -4,6 +4,11 @@ import Foundation
 import PDFKit
 import UniformTypeIdentifiers
 
+// Correlates a user operation across HTTP requests without recording its input.
+enum ReviewDiagnosticContext {
+    @TaskLocal static var actionID: String?
+}
+
 struct ReviewRect: Codable, Hashable {
     var x: Double
     var y: Double
@@ -161,6 +166,8 @@ final class BackendController {
                      "/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
                      environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"]
         environment["PATH"] = paths.joined(separator: ":")
+        environment["LATEX_REVIEW_DIAGNOSTICS_DIR"] = DiagnosticsStore.shared.sessionDirectory.path
+        environment["LATEX_REVIEW_SESSION_ID"] = DiagnosticsStore.shared.sessionID
         let task = Process()
         task.executableURL = node
         task.arguments = [launcher.path, "--support-dir", support.path, "--demo-root", resources.appendingPathComponent("backend/examples/demo").path,
@@ -187,6 +194,9 @@ final class BackendController {
         }
         task.terminationHandler = { [weak self] process in Task { @MainActor in
             guard let self, self.launchID == generation else { return }
+            var fields: [String: Any] = ["pid": Int(process.processIdentifier), "exit_code": Int(process.terminationStatus), "expected": self.stopping]
+            if process.terminationReason == .uncaughtSignal { fields["signal"] = Int(process.terminationStatus) }
+            DiagnosticsStore.shared.record("backend.exited", fields: fields)
             self.startupTimer?.cancel(); self.startupTimer = nil
             let message = self.diagnostic.isEmpty ? "文書処理サービスが停止しました。「再接続」で開き直せます。" : "文書処理サービスを起動できませんでした。\n" + self.diagnostic
             if let continuation = self.readyContinuation { self.readyContinuation = nil; continuation.resume(throwing: ReviewFailure(message: message)) }
@@ -195,8 +205,12 @@ final class BackendController {
         process = task
         return try await withCheckedThrowingContinuation { continuation in
             readyContinuation = continuation
-            do { try task.run() }
+            do {
+                DiagnosticsStore.shared.record("backend.started")
+                try task.run()
+            }
             catch {
+                DiagnosticsStore.shared.record("backend.start_failed", fields: ["reason": "launch"])
                 readyContinuation = nil
                 output.fileHandleForReading.readabilityHandler = nil
                 errors.fileHandleForReading.readabilityHandler = nil
@@ -207,6 +221,7 @@ final class BackendController {
                 do { try await Task.sleep(nanoseconds: UInt64(max(0.01, timeout) * 1_000_000_000)) }
                 catch { return }
                 guard let self, self.launchID == generation, let pending = self.readyContinuation else { return }
+                DiagnosticsStore.shared.record("backend.start_failed", fields: ["reason": "timeout"])
                 self.readyContinuation = nil
                 await self.stop()
                 pending.resume(throwing: ReviewFailure(message: "文書処理サービスの起動が時間内に完了しませんでした。macOSのフォルダへのアクセス確認が表示されている場合は対応し、「再接続」を押してください。\n" + self.diagnostic))
@@ -225,6 +240,7 @@ final class BackendController {
                   let continuation = readyContinuation else { continue }
             readyContinuation = nil
             startupTimer?.cancel(); startupTimer = nil
+            DiagnosticsStore.shared.record("backend.ready", fields: ["pid": Int(process?.processIdentifier ?? 0)])
             continuation.resume(returning: url)
         }
     }
@@ -245,6 +261,7 @@ final class BackendController {
                 }
             }
             if task.isRunning { Darwin.kill(task.processIdentifier, SIGKILL) }
+            DiagnosticsStore.shared.record("backend.exited", fields: ["pid": Int(task.processIdentifier), "expected": true])
         }
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         errorPipe?.fileHandleForReading.readabilityHandler = nil
@@ -358,6 +375,7 @@ final class ReviewModel: ObservableObject {
 
     func restartBackend() {
         guard backendRecoveryNeeded, !starting, !restartingBackend else { return }
+        recordAction("backend.reconnect")
         restartingBackend = true; startingBackend = true; busy = true
         Task { @MainActor in
             defer { restartingBackend = false }
@@ -369,20 +387,59 @@ final class ReviewModel: ObservableObject {
     }
 
     func request<T: Decodable>(_ endpoint: String, method: String = "GET", body: [String: Any]? = nil) async throws -> T {
-        guard let baseURL, let url = URL(string: endpoint, relativeTo: baseURL) else { throw ReviewFailure(message: "文書処理サービスの起動を待ってください。") }
-        let connection = connectionID
-        var request = URLRequest(url: url)
-        request.httpMethod = method; request.timeoutInterval = 30
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard connectionID == connection else { throw CancellationError() }
-        guard let response = response as? HTTPURLResponse else { throw ReviewFailure(message: "応答を読み取れませんでした。") }
-        if !(200..<300).contains(response.statusCode) {
-            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw ReviewFailure(message: detail ?? "操作に失敗しました（\(response.statusCode)）。")
+        let operation = diagnosticOperation(endpoint, method: method)
+        let actionID = ReviewDiagnosticContext.actionID ?? UUID().uuidString
+        var fields: [String: Any] = ["action_id": actionID]
+        if let operation { fields["operation"] = operation }
+        let began = ProcessInfo.processInfo.systemUptime
+        if operation != nil { DiagnosticsStore.shared.record("request.started", fields: fields) }
+        do {
+            guard let baseURL, let url = URL(string: endpoint, relativeTo: baseURL) else { throw ReviewFailure(message: "文書処理サービスの起動を待ってください。") }
+            let connection = connectionID
+            var request = URLRequest(url: url)
+            request.httpMethod = method; request.timeoutInterval = 30
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(actionID, forHTTPHeaderField: "X-LaTeX-Review-Action-ID")
+            if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard connectionID == connection else { throw CancellationError() }
+            guard let response = response as? HTTPURLResponse else { throw ReviewFailure(message: "応答を読み取れませんでした。") }
+            fields["status_code"] = response.statusCode
+            if let requestID = response.value(forHTTPHeaderField: "X-LaTeX-Review-Request-ID") { fields["request_id"] = requestID }
+            if !(200..<300).contains(response.statusCode) {
+                let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+                throw ReviewFailure(message: detail ?? "操作に失敗しました（\(response.statusCode)）。")
+            }
+            let decoded = try JSONDecoder().decode(T.self, from: data)
+            fields["duration_ms"] = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            if operation != nil { DiagnosticsStore.shared.record("request.completed", fields: fields) }
+            return decoded
+        } catch {
+            fields["duration_ms"] = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            fields["reason"] = error is DecodingError ? "decode" : (fields["status_code"] == nil ? "network" : "http")
+            if operation != nil { DiagnosticsStore.shared.record("request.failed", fields: fields) }
+            throw error
         }
-        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    // Never include endpoint query strings, comment IDs, paths or request bodies.
+    private func diagnosticOperation(_ endpoint: String, method: String) -> String? {
+        let route = String(endpoint.prefix { $0 != "?" })
+        let routes = ["/api/project": "project.open", "/api/build": "build.start", "/api/revise": "codex.revise",
+                      "/api/jobs/cancel": "job.cancel", "/api/anchor": "comment.select", "/api/source": "source.open",
+                      "/api/git": "git.status", "/api/git/diff": "git.diff", "/api/git/init": "git.init",
+                      "/api/git/commit": "git.commit", "/api/git/branch": "git.branch_create", "/api/git/switch": "git.branch_switch",
+                      "/api/export/prepare": "export.preview", "/api/export": "export.create"]
+        if route == "/api/comments" || route.hasPrefix("/api/comments/") { return method == "DELETE" ? "comment.delete" : "comment.save" }
+        return routes[route]
+    }
+
+    private func recordAction(_ operation: String) {
+        var fields: [String: Any] = ["operation": operation, "busy": busy, "comment_count": state?.comments.count ?? 0]
+        if let id = ReviewDiagnosticContext.actionID { fields["action_id"] = id }
+        if state?.job?.status == "running", let id = state?.job?.id { fields["job_id"] = id }
+        if let id = state?.project?.pdfBuildId { fields["build_id"] = id }
+        DiagnosticsStore.shared.record("ui.action", fields: fields)
     }
 
     @discardableResult
@@ -429,23 +486,42 @@ final class ReviewModel: ObservableObject {
         let connection = connectionID
         guard key != loadedPDFKey, key != requestedPDFKey else { return }
         requestedPDFKey = key
+        var diagnosticFields: [String: Any] = ["action_id": ReviewDiagnosticContext.actionID ?? UUID().uuidString]
+        if let id = project.pdfBuildId { diagnosticFields["build_id"] = id }
+        if let id = state?.job?.id { diagnosticFields["job_id"] = id }
+        DiagnosticsStore.shared.record("pdf.load_started", fields: diagnosticFields)
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            var pdfRequest = URLRequest(url: url)
+            pdfRequest.setValue(diagnosticFields["action_id"] as? String, forHTTPHeaderField: "X-LaTeX-Review-Action-ID")
+            let (data, response) = try await URLSession.shared.data(for: pdfRequest)
             guard (response as? HTTPURLResponse)?.statusCode == 200, let document = PDFDocument(data: data) else {
                 throw ReviewFailure(message: "PDFを読み込めませんでした。PDFを再生成してください。")
             }
-            guard connectionID == connection, requestedPDFKey == key, state?.project?.root == project.root, state?.project?.pdfBuildId == project.pdfBuildId else { return }
+            guard connectionID == connection, requestedPDFKey == key, state?.project?.root == project.root, state?.project?.pdfBuildId == project.pdfBuildId else {
+                diagnosticFields["reason"] = "stale_document"
+                DiagnosticsStore.shared.record("pdf.load_failed", fields: diagnosticFields)
+                return
+            }
             pdfDocument = document; loadedPDFKey = key
-        } catch { if connectionID == connection, requestedPDFKey == key { errorMessage = error.localizedDescription } }
+            diagnosticFields["page_count"] = document.pageCount
+            DiagnosticsStore.shared.record("pdf.loaded", fields: diagnosticFields)
+        } catch {
+            diagnosticFields["reason"] = "pdf_invalid"
+            DiagnosticsStore.shared.record("pdf.load_failed", fields: diagnosticFields)
+            if connectionID == connection, requestedPDFKey == key { errorMessage = error.localizedDescription }
+        }
         if requestedPDFKey == key { requestedPDFKey = "" }
     }
 
-    private func run(allowBusy: Bool = false, _ action: @escaping () async throws -> Void) {
+    private func run(operation: String, allowBusy: Bool = false, _ action: @escaping () async throws -> Void) {
         guard !busy || allowBusy else { return }
         requestInFlight = true; busy = true
         Task { @MainActor in
             defer { requestInFlight = false; busy = state?.job?.status == "running" }
-            do { try await action() } catch { errorMessage = error.localizedDescription }
+            await ReviewDiagnosticContext.$actionID.withValue(UUID().uuidString) {
+                recordAction(operation)
+                do { try await action() } catch { errorMessage = error.localizedDescription }
+            }
         }
     }
 
@@ -468,24 +544,24 @@ final class ReviewModel: ObservableObject {
         let root = isDirectory.boolValue ? url : url.deletingLastPathComponent()
         var body: [String: Any] = ["root": root.path]
         if !isDirectory.boolValue { body["mainFile"] = url.lastPathComponent }
-        run {
+        run(operation: "project.open") {
             let opened = try await self.transact("/api/project", body: body)
             if opened.project?.pdfUrl == nil || opened.project?.pdfStale == true { _ = try await self.transact("/api/build") }
         }
     }
 
     func openDemo() { if let path = state?.environment.demoRoot { openProjectURL(URL(fileURLWithPath: path, isDirectory: true)) } }
-    func build() { run { _ = try await self.transact("/api/build") } }
+    func build() { run(operation: "build.start") { _ = try await self.transact("/api/build") } }
     func changeCompiler(_ engine: String) {
         guard let project = state?.project else { return }
-        run { _ = try await self.transact("/api/project", body: ["root": project.root, "mainFile": project.mainFile, "engine": engine]) }
+        run(operation: "project.configure") { _ = try await self.transact("/api/project", body: ["root": project.root, "mainFile": project.mainFile, "engine": engine]) }
     }
     func revise() {
         let ids = Array(selectedCommentIDs)
         guard !ids.isEmpty else { return }
-        run { _ = try await self.transact("/api/revise", body: ["commentIds": ids]) }
+        run(operation: "codex.revise") { _ = try await self.transact("/api/revise", body: ["commentIds": ids]) }
     }
-    func cancelJob() { run(allowBusy: true) { _ = try await self.transact("/api/jobs/cancel") } }
+    func cancelJob() { run(operation: "job.cancel", allowBusy: true) { _ = try await self.transact("/api/jobs/cancel") } }
 
     var gitBranchBlockedReason: String? {
         if draftAnchor != nil || reanchoringComment != nil || !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -498,6 +574,7 @@ final class ReviewModel: ObservableObject {
 
     func openGitPanel() {
         guard state?.project != nil, !showingSource, !showingProjectExport, !showingGit else { return }
+        recordAction("git.open")
         showingGit = true
         gitError = nil
         performGitAction { try await self.refreshGit() }
@@ -749,9 +826,14 @@ final class ReviewModel: ObservableObject {
         requestInFlight = true; busy = true; projectExportError = nil
         defer { requestInFlight = false; busy = state?.job?.status == "running" }
         statusMessage = "原稿一式をZIPにまとめています…"
+        let actionID = UUID().uuidString
+        var exported = false
+        DiagnosticsStore.shared.record("request.started", fields: ["operation": "export.create", "action_id": actionID])
+        defer { DiagnosticsStore.shared.record(exported ? "request.completed" : "request.failed", fields: ["operation": "export.create", "action_id": actionID]) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"; request.timeoutInterval = 180
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(actionID, forHTTPHeaderField: "X-LaTeX-Review-Action-ID")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["id": preview.id, "files": chosen.sorted()])
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw ReviewFailure(message: "書き出し結果を読み取れませんでした。") }
@@ -765,6 +847,7 @@ final class ReviewModel: ObservableObject {
         }
         try Task.checkCancellation()
         try data.write(to: destination, options: .atomic)
+        exported = true
         lastExportedURL = destination
         closeProjectExport()
         statusMessage = "原稿一式を書き出しました：\(destination.lastPathComponent)"
@@ -778,6 +861,7 @@ final class ReviewModel: ObservableObject {
 
     func beginDraft(anchor: ReviewAnchor, imageData: String? = nil) {
         guard !busy, state?.project != nil else { return }
+        recordAction(anchor.kind == "document" ? "comment.document" : "comment.add")
         if anchor.kind != "document", state?.project?.pdfStale == true { errorMessage = "先にPDFを更新してから対象を選んでください。"; return }
         if draftAnchor != nil, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reanchoringComment == nil {
             statusMessage = "入力中のコメントを保存するか閉じてから、次の箇所を選んでください。"; return
@@ -801,10 +885,12 @@ final class ReviewModel: ObservableObject {
 
     func edit(_ comment: ReviewComment) {
         guard !busy else { return }
+        recordAction("comment.edit")
         closeDraft(); draftAnchor = comment.anchor; draftText = comment.text; editingCommentID = comment.id; draftSource = comment.source; draftChangedAnchor = false
     }
     func reanchor(_ comment: ReviewComment) {
         guard !busy else { return }
+        recordAction("comment.reanchor")
         closeDraft(); reanchoringComment = comment; statusMessage = "最新のPDFで、このコメントの対象を選び直してください。"
     }
     func closeDraft() {
@@ -819,15 +905,15 @@ final class ReviewModel: ObservableObject {
             if let image = draftImageData { body["imageData"] = image }
         }
         let editID = editingCommentID, previous = Set(state?.comments.map(\.id) ?? [])
-        run {
+        run(operation: "comment.save") {
             let next = try await self.transact(editID.map { "/api/comments/\($0)" } ?? "/api/comments", body: body, method: editID == nil ? "POST" : "PATCH")
             if let added = next.comments.first(where: { editID == $0.id || !previous.contains($0.id) }) { self.selectedCommentIDs.insert(added.id) }
             self.closeDraft()
         }
     }
-    func resolve(_ comment: ReviewComment) { run { _ = try await self.transact("/api/comments/\(comment.id)", body: ["status": "resolved"], method: "PATCH") } }
-    func reopen(_ comment: ReviewComment) { run { _ = try await self.transact("/api/comments/\(comment.id)", body: ["status": "open"], method: "PATCH") } }
-    func delete(_ comment: ReviewComment) { run { _ = try await self.transact("/api/comments/\(comment.id)", method: "DELETE") } }
+    func resolve(_ comment: ReviewComment) { run(operation: "comment.resolve") { _ = try await self.transact("/api/comments/\(comment.id)", body: ["status": "resolved"], method: "PATCH") } }
+    func reopen(_ comment: ReviewComment) { run(operation: "comment.edit") { _ = try await self.transact("/api/comments/\(comment.id)", body: ["status": "open"], method: "PATCH") } }
+    func delete(_ comment: ReviewComment) { run(operation: "comment.delete") { _ = try await self.transact("/api/comments/\(comment.id)", method: "DELETE") } }
     func dismissError() { errorMessage = nil }
     func showSource(_ comment: ReviewComment) { if let source = comment.source { showSource(file: source.file, line: source.line) } }
     func showSource(_ source: SourceCandidate) { showSource(file: source.file, line: source.line) }

@@ -106,29 +106,41 @@ export async function startNativeBackend(input) {
 }
 
 async function main() {
+  // Resolve through serverFile because this launcher lives in native/ in the
+  // source tree and alongside server.mjs in a distributed application bundle.
+  const { recordDiagnostic } = await import(pathToFileURL(path.join(path.dirname(await serverFile()), 'lib/diagnostics.mjs')).href);
+  recordDiagnostic('backend.started');
+  let exitReason = 'normal';
+  process.once('exit', code => recordDiagnostic('backend.exited', { code, reason: exitReason, result: code === 0 ? 'success' : 'error' }));
+  // Monitor only: preserve Node's default fatal-error behavior and never write
+  // the exception text, stack or command arguments into the shared diagnostic.
+  process.on('uncaughtExceptionMonitor', () => { exitReason = 'exception'; recordDiagnostic('backend.start_failed', { reason: 'exception', result: 'error' }); });
   const input = parseNativeArguments(process.argv.slice(2));
   let application = null;
   let timer = null;
   let shuttingDown = false;
-  const shutdown = async (exitCode = 0) => {
+  const shutdown = async (exitCode = 0, reason = 'normal') => {
     if (shuttingDown) return;
     shuttingDown = true;
+    exitReason = reason;
     if (timer) clearInterval(timer);
     try { if (application) await application.close(); }
     catch (error) { process.stderr.write(`終了処理: ${error.message}\n`); }
     finally { process.exit(exitCode); }
   };
-  process.on('SIGINT', () => { void shutdown(); });
-  process.on('SIGTERM', () => { void shutdown(); });
+  process.on('SIGINT', () => { void shutdown(0, 'signal'); });
+  process.on('SIGTERM', () => { void shutdown(0, 'signal'); });
   process.stdout.on('error', error => {
     if (error.code !== 'EPIPE') process.stderr.write(`アプリへの接続: ${error.message}\n`);
-    void shutdown();
+    void shutdown(0, 'pipe_closed');
   });
-  application = await startNativeBackend(input);
-  if (!parentIsAlive(input.parentPid)) return shutdown();
-  application.server.on('error', error => { process.stderr.write(`バックエンド: ${error.message}\n`); void shutdown(1); });
-  timer = setInterval(() => { if (!parentIsAlive(input.parentPid)) void shutdown(); }, 2000);
+  try { application = await startNativeBackend(input); }
+  catch (error) { exitReason = 'exception'; recordDiagnostic('backend.start_failed', { reason: 'exception', result: 'error' }); throw error; }
+  if (!parentIsAlive(input.parentPid)) return shutdown(0, 'parent_exit');
+  application.server.on('error', error => { process.stderr.write(`バックエンド: ${error.message}\n`); void shutdown(1, 'server_error'); });
+  timer = setInterval(() => { if (!parentIsAlive(input.parentPid)) void shutdown(0, 'parent_exit'); }, 2000);
   timer.unref();
+  recordDiagnostic('backend.ready');
   process.stdout.write(`${JSON.stringify({ type: 'ready', port: application.port, pid: process.pid })}\n`);
 }
 
