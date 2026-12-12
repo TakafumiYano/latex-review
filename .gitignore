@@ -1,0 +1,40 @@
+# Dependencies and generated application bundles
+node_modules/
+/dist/
+*.app/
+
+# Local artifacts, test environments, and user state
+/output/
+/test-output/
+.latex-review/
+.latex-review-app/
+
+# Machine-local files and credentials
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# LaTeX intermediate files (PDF image assets remain trackable)
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex
+*.synctex.gz
+*.xdv
+*.dvi
+*.nav
+*.snm
+*.vrb
+*.bcf
+*.blg
+*.run.xml

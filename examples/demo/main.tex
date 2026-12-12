@@ -1,0 +1,76 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setmainfont{texgyrepagella-regular.otf}[BoldFont=texgyrepagella-bold.otf,ItalicFont=texgyrepagella-italic.otf,BoldItalicFont=texgyrepagella-bolditalic.otf]
+\setCJKmainfont{HaranoAjiMincho-Regular.otf}
+\setCJKsansfont{HaranoAjiGothic-Medium.otf}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[unicode,colorlinks=true,linkcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{24384B}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0.6em}
+\renewcommand{\figurename}{図}
+\renewcommand{\tablename}{表}
+\title{\color{ink}観測から原因を考える\\[6pt]\large PDFコメント機能のサンプル文書}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+
+\section{逆問題とは}
+逆問題とは、観測データから原因を推定する問題です。
+たとえば、体の外で測った磁場から、脳の中の電流の分布を考える問題があります。
+一方、原因から観測を計算する問題を順問題と呼びます。
+
+\input{sections/model}
+
+\section{観測だけでは決まらないこと}
+同じ観測結果を生む原因が複数ある場合、計算を続けるだけでは原因を一つに決められません。
+追加の測定や、対象についての妥当な条件が必要になります。
+これは、計算量と、観測から区別できるかどうかが別の問題であることを示しています。
+
+\begin{figure}[h]
+\centering
+\fbox{\begin{minipage}{0.8\linewidth}\centering
+原因 $x$ \quad $\xrightarrow{\quad A\quad}$ \quad 観測 $y$\\[10pt]
+原因を仮定して観測を計算するのが順問題。\\
+観測から原因を考えるのが逆問題。
+\end{minipage}}
+\caption{順問題と逆問題の関係。}
+\label{fig:forward-inverse}
+\end{figure}
+
+\clearpage
+\section{正則化で条件を加える}
+観測への一致だけでなく、解の大きさや滑らかさに条件を加える方法を正則化と呼びます。
+代表的な形は次の式です。
+\begin{equation}
+\hat{x}=\operatorname*{arg\,min}_{x}\left\{\lVert Ax-y\rVert_2^2+\lambda\lVert x\rVert_2^2\right\}.
+\label{eq:regularization}
+\end{equation}
+ここで $\lambda$ は正則化の強さを調整する係数です。
+条件を加えて解を選ぶことと、新しい観測情報を得ることは同じではありません。
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ll}
+\toprule
+考えること & 代表的な確認方法 \\
+\midrule
+観測を説明できるか & 残差を調べる \\
+原因を区別できるか & 観測モデルの性質を調べる \\
+条件に依存しすぎないか & 条件を変えて解を比べる \\
+\bottomrule
+\end{tabular}
+\caption{推定結果を確認するときの観点。}
+\label{tab:checks}
+\end{table}
+
+\section{コメントを試す}
+本文を選び「もう少し具体的に説明して」と指示したり、数式を囲んで「記号の定義を補って」と指示したりできます。
+修正後はPDFとコメントへの対応説明を読み、意図どおりなら確認済みにします。
+\end{document}

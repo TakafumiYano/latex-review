@@ -1,0 +1,365 @@
+{
+  "p03": {
+    "title": "順問題と逆推論",
+    "generation": "xからFを介してyが生じる関係を自作した概念図。",
+    "reading": "右向きが測定の生成過程、破線が逆推論。",
+    "limits": "逆向き矢印は逆写像の存在・一意性・安定性を意味しない。",
+    "image": "images/p03.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p04": {
+    "title": "非同定性",
+    "generation": "A=[1,1]、xA=(0.2,0.8)、xB=(0.8,0.2)を直接計算し両者のy=1を描画。",
+    "reading": "直線上の全状態は同じ測定値を与える。",
+    "limits": "非負な2変数1観測の例であり、全逆問題が非一意という主張ではない。",
+    "image": "images/p04.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p05": {
+    "title": "特異値と誤差増幅",
+    "generation": "対角Aの特異値[1,.25,.06,.015,.003]に各成分0.002の測定誤差を加えた。直接逆とσ/(σ²+0.001)のフィルタを計算。",
+    "reading": "小さい特異値方向ほど直接逆の誤差が増える。",
+    "limits": "正則化線は誤差伝播成分のみで、真値に対するバイアスを含む総誤差ではない。",
+    "image": "images/p05.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p06": {
+    "title": "雑音分布と損失関数",
+    "generation": "seed600、2500個のN(0,.5²)とその10%にN(0,3²)を加えた標本。右は二乗損失と閾値1のHuber損失。",
+    "reading": "裾の厚い誤差では大残差の扱いが変わる。",
+    "limits": "ヒストグラムは[-4,4]の表示範囲で正規化されている。推定器の優劣・外れ値除去精度を比較していない。",
+    "image": "images/p06.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p07": {
+    "title": "最小二乗",
+    "generation": "seed700、y=.7+1.2x+N(0,.23²)、28点。numpy.linalg.lstsqで切片と傾きを計算。",
+    "reading": "フィット線と残差を併記し、データへの適合を確認する。",
+    "limits": "残差が小さいことはモデルの物理的正しさ・因果性を保証しない。",
+    "fitted_intercept": 0.6573728088192274,
+    "fitted_slope": 1.069983592287554,
+    "image": "images/p07.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p08": {
+    "title": "Tikhonov正則化",
+    "generation": "70点の2峰信号をGaussian行正規化行列でぼかしseed800の標準偏差.015雑音を付与。(AᵀA+λI)⁻¹Aᵀyをλ=.0001,.01,.2で計算。",
+    "reading": "小λの変動と大λの抑制・バイアスが変わる。",
+    "limits": "この1標本で最適λを推奨していない。正則化は同定性の欠如そのものを測定情報なしに解消しない。",
+    "image": "images/p08.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p09": {
+    "title": "疎性と表現",
+    "generation": "32成分のうち4成分だけ非ゼロのベクトルと、sin/cosを組み合わせた密ベクトルを生成。両者のL2ノルムを一致。",
+    "reading": "疎性は大きさだけでなく係数の分布・表現に関する仮定。",
+    "limits": "疎性による回復の保証や実データでの正しさを示していない。",
+    "image": "images/p09.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p10": {
+    "title": "1次元TV正則化",
+    "generation": "seed1000、120点3段階信号に標準偏差.16雑音を加え、差分Dを用いた0.5||x-y||²+.30||Dx||₁をADMM(ρ=1、500反復)で計算。",
+    "reading": "L1差分罰則の区分的に一定な推定の特徴を可視化。",
+    "limits": "TVは細部の消失や階段状アーチファクトも生じうる。単一合成例で汎用性能を比較していない。",
+    "primal_residual": 3.084712643192187e-13,
+    "iterations": 500,
+    "image": "images/p10.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p11": {
+    "title": "正規分布のベイズ更新",
+    "generation": "事前N(0,1)、観測y=1.2、尤度N(x,.4²)。事後平均1.2/(1+.4²)、分散1/(1+1/.4²)を解析計算。",
+    "reading": "事前と測定精度の両方が事後分布を決める。",
+    "limits": "尤度曲線はx上で正規化して比較している。仮定したモデルが正しいことの検証ではない。",
+    "posterior_mean": 1.0344827586206895,
+    "posterior_sd": 0.3713906763541038,
+    "image": "images/p11.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p12": {
+    "title": "条件付き不確実性",
+    "generation": "seed1200の9観測、線形回帰、既知雑音σ=.25、係数の事前N(0,4I)。事後共分散を解析計算し平均関数と新観測の点ごと95%区間を描画。",
+    "reading": "予測区間は平均関数の信用区間より広く、観測域外は傾きの不確実性が増す。",
+    "limits": "同時被覆帯ではない。線形性・事前・既知雑音に条件づけられ、モデル誤指定の不確実性は含まない。",
+    "image": "images/p12.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p13": {
+    "title": "非凸最適化",
+    "generation": "f(x)=(x²−1)²+.25x、初期値±1.45、ステップ幅.025で200回の勾配降下を実行。",
+    "reading": "初期値により異なる局所極小へ到達する小例。",
+    "limits": "学習済みモデルの損失面や実問題の収束挙動を再現したものではない。",
+    "final_parameters": [
+      -1.0298959850506608,
+      0.9671489378830302
+    ],
+    "image": "images/p13.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p14": {
+    "title": "センサ配置と条件数",
+    "generation": "2次元ベクトルの射影測定を想定し、測定方向±10度と0/90度の2×2行列の2ノルム条件数を計算。",
+    "reading": "独立した情報を得る方向の設計が条件数に影響する。",
+    "limits": "現実のセンサ性能・空間的制約・雑音共分散・非線形性を無視した幾何学例。",
+    "condition_numbers": [
+      5.67128181961771,
+      1.0
+    ],
+    "image": "images/p14.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p15": {
+    "title": "CTの投影",
+    "generation": "3枚の円板の密度を重ねた128²phantom。各円板の線積分2ρ√(r²−d²)を120角度×128検出位置で解析計算。",
+    "reading": "断面像とそれが生むsinogramを対にして順問題を示す。",
+    "limits": "再構成実験ではない。実CTの線量・散乱・多色性・検出器応答は含まない。",
+    "image": "images/p15.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p16": {
+    "title": "MRIのFourier標本化",
+    "generation": "128²の合成像を2D FFTし、4行おきと中心8行を保持。未観測成分を0として逆FFTした絶対値を表示。",
+    "reading": "同じ元像でも標本化の欠落で零埋め像が変形する。",
+    "limits": "単一コイル・理想Cartesian・無雑音の例。MRIの臨床品質や高度な再構成の性能を示さない。",
+    "sampling_fraction": 0.296875,
+    "image": "images/p16.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p17": {
+    "title": "ぼけと逆畳み込み",
+    "generation": "256点の峰＋矩形信号を幅4pixelの周期Gaussianで畳み込み、seed1700雑音σ=.015。Fourier領域conj(H)Y/(|H|²+.01)で逆畳み込み。",
+    "reading": "正則化は弱い周波数成分の増幅を抑える一方で細部や段差を変える。",
+    "limits": "1次元周期畳み込み・既知kernelの単例。未知ぼけや実画像の性能を示さない。",
+    "image": "images/p17.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p18": {
+    "title": "MEGの線形観測モデル",
+    "generation": "円上6センサと12候補sourceの角度差からcos/(1.2−.5cos)^1.5を生成し列正規化した玩具行列。2つの係数からy=Lxを計算。",
+    "reading": "source、lead-fieldに相当する行列、観測チャンネルの関係を示す。",
+    "limits": "このLはMaxwell方程式や実頭部形状から求めたMEG lead fieldではない。局在精度・臨床性能・実MEG再現性の主張は一切ない。",
+    "image": "images/p18.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p19": {
+    "title": "スペクトル混合",
+    "generation": "中心95,98,106、標準偏差1.2,1.8,1.1、振幅.7,1,.45のGaussianを重ね、seed1900雑音σ=.015を加えた。",
+    "reading": "近接成分が合成される様子と、構成成分を知った場合の内訳を示す。",
+    "limits": "成分を推定するアルゴリズムを実行した図ではなく、化合物同定や質量分析の精度検証ではない。",
+    "image": "images/p19.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p20": {
+    "title": "地震波走時",
+    "generation": "2層の速度を上2.0km/s、下3.5km/sに設定。震源(.8,3.4km)から地表3受信点への界面交点を4001点探索し走時を最小化。",
+    "reading": "走時は経路と速度に依存し、屈折した最短時間経路を与える。",
+    "limits": "2次元・均質等方2層・幾何光学近似。弾性波全波動、散乱、異方性、推定誤差は扱わない。",
+    "travel_times_seconds": [
+      1.603863972930005,
+      2.060609406297754,
+      2.5938459513182335
+    ],
+    "image": "images/p20.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p21": {
+    "title": "リモートセンシングの分光帯域",
+    "generation": "sigmoid、Gaussian、直線、指数減衰を組み合わせた仮想反射率曲線。B450–490、G530–570、R650–680、NIR800–900nmを帯域例として重ねる。",
+    "reading": "連続スペクトルの一部だけを有限帯域で観測する関係を可視化。",
+    "limits": "実測物質スペクトルや特定衛星の帯域応答ではない。物質分類性能は示していない。",
+    "image": "images/p21.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p22": {
+    "title": "反復法の残差",
+    "generation": "seed2200で24×10行列を直交因子と特異値geomspace(1,20,10)から作成。無雑音y=Axtrueに対し初期0、勾配降下のstep=.4/Lと1.8/Lを100反復比較。",
+    "reading": "同じ目的関数でもステップ幅で有限反復の残差が変わる。",
+    "limits": "2つの安全なステップ幅の一例。全アルゴリズムの比較、一般の収束速度保証や実測評価ではない。",
+    "final_relative_residual": {
+      "0.4": 0.07146564322250133,
+      "1.8": 0.034405343931545734
+    },
+    "image": "images/p22.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p23": {
+    "title": "展開型ネットワーク",
+    "generation": "3段のデータ整合ステップと学習更新を自作した構成図。",
+    "reading": "反復計算の構造を有限段数の学習可能な写像に取り込む考え方。",
+    "limits": "学習や性能実験は行っていない。データ整合、安定性、一般化が自動的に保証される図ではない。",
+    "image": "images/p23.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p24": {
+    "title": "分布変化の単一モデル例",
+    "generation": "seed2400、80学習点x~U[-1,1]、y=sin(2x)+N(0,.08²)に3次多項式を最小二乗適合。係数を固定し、同範囲とU[1.2,2.2]の各300試験点を同じ真の関数・雑音で生成。絶対予測誤差の経験累積分布を描画。",
+    "reading": "左にある誤差分布ほど誤差が小さい。入力域が変わる外挿で、このモデルの誤差分布が変化した実計算。",
+    "limits": "一般の分布シフトで必ず誤差が増すという定理ではない。実データ・学習済みAIの性能比較ではない。",
+    "seed": 2400,
+    "training_size": 80,
+    "noise_sd": 0.08,
+    "polynomial_coefficients": [
+      -1.1288858789754121,
+      -0.021668814142781958,
+      1.9700101750975745,
+      0.0004198233143946588
+    ],
+    "test_metrics": {
+      "same_range": {
+        "rmse": 0.07444584049258315,
+        "median_absolute_error": 0.048518756366419336,
+        "n": 300
+      },
+      "shifted_range": {
+        "rmse": 3.0396229679183,
+        "median_absolute_error": 2.1636413948001443,
+        "n": 300
+      }
+    },
+    "image": "images/p24.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p25": {
+    "title": "同じRMSEと異なる誤差構造",
+    "generation": "64点の段差信号に、1点だけ.8の誤差と全点に±.1の交互誤差を付加。両者のRMSEは厳密に.1。",
+    "reading": "スカラー指標だけでは誤差の局在や形状の違いを表せない。",
+    "limits": "どちらを良いと評価するかは用途次第で、本図は一方の品質を一般的に優越と判定しない。",
+    "rmse": [
+      0.1,
+      0.1
+    ],
+    "image": "images/p25.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p26": {
+    "title": "摂動の可視化",
+    "generation": "128²phantomに振幅.04の2次元sin積を加算。入力2枚は共通のgray[0,1]、差分はRdBu[-.04,.04]で表示。",
+    "reading": "見た目の比較は共通スケールと差分表示を併用する。",
+    "limits": "演算データはクリップしていないが入力の表示では[0,1]外が飽和する。再構成器を通しておらず頑健性や敵対的攻撃成功率は評価していない。",
+    "perturbation_linf": 0.039304181165109406,
+    "perturbation_l2": 2.5486746442845023,
+    "image": "images/p26.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p27": {
+    "title": "再現可能性",
+    "generation": "入力・設定とseed・計算環境・検証・成果物を結ぶ自作工程図。",
+    "reading": "図の曲線を生成したコード、入力、仮定、検証まで辿れる構成を示す。",
+    "limits": "保存するだけで独立再現や実験の妥当性が証明されるわけではない。アプリのバージョン管理機能を提案する図ではない。",
+    "image": "images/p27.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  },
+  "p28": {
+    "title": "方法の整理",
+    "generation": "4つの代表的な定式化で順写像、罰則/事前、事後分布モデル、学習データを明示的に使うかを二値で整理した概念表。",
+    "reading": "色は性能点数ではなく、図示した定式化における構成要素の有無。",
+    "limits": "L1行は罰則最適化として表し、MAP推定とは区別した。各方法族の全変種を網羅しない。not usedはその要素を組み合わせられないことを意味しない。Unrolled modelのpriorは学習された更新の意味である。",
+    "image": "images/p28.png",
+    "dimensions_pixels": [
+      1760,
+      792
+    ],
+    "original_artwork": true
+  }
+}

@@ -1,0 +1,167 @@
+{
+  "checked_on": "2026-12-12",
+  "sources": [
+    {
+      "key": "hansen",
+      "title": "Regularization Tools: A Matlab Package for Analysis and Solution of Discrete Ill-Posed Problems, Version 4.1",
+      "authors": [
+        "Per Christian Hansen"
+      ],
+      "year": 2008,
+      "url": "https://www.imm.dtu.dk/~pcha/Regutools/RTv4manual.pdf",
+      "pages": [
+        3,
+        4,
+        5,
+        8
+      ],
+      "verified_points": [
+        "離散逆問題、SVD、正則化とパラメータ選択の著者公開マニュアル"
+      ],
+      "limits": "本資料の数値図は同パッケージの追試ではない。"
+    },
+    {
+      "key": "picard",
+      "title": "The Discrete Picard Condition for Discrete Ill-Posed Problems",
+      "authors": [
+        "Per Christian Hansen"
+      ],
+      "year": 1989,
+      "url": "https://ww3.math.ucla.edu/camreport/cam89-22.pdf",
+      "pages": [
+        5
+      ],
+      "verified_points": [
+        "右辺の特異ベクトル係数と特異値の減衰を比較する条件"
+      ],
+      "limits": "公開技術報告版。一般の実測データが条件を満たす保証ではない。"
+    },
+    {
+      "key": "boyd",
+      "title": "Convex Optimization",
+      "authors": [
+        "Stephen Boyd",
+        "Lieven Vandenberghe"
+      ],
+      "year": 2004,
+      "url": "https://web.stanford.edu/~boyd/cvxbook/",
+      "pages": [
+        4,
+        6,
+        7,
+        8,
+        13
+      ],
+      "verified_points": [
+        "著者公開教材で最小二乗、凸最適化、正則化を確認"
+      ],
+      "limits": "本資料の単純例と数式の説明は独自作成。非凸の大域収束を保証しない。"
+    },
+    {
+      "key": "candes",
+      "title": "Stable Signal Recovery from Incomplete and Inaccurate Measurements",
+      "authors": [
+        "Emmanuel Candes",
+        "Justin Romberg",
+        "Terence Tao"
+      ],
+      "year": 2006,
+      "url": "https://arxiv.org/abs/math/0503066",
+      "pages": [
+        9
+      ],
+      "verified_points": [
+        "疎性と測定作用素の条件の下での安定復元"
+      ],
+      "limits": "プレプリント初出は2005年。任意の測定系に保証を広げない。"
+    },
+    {
+      "key": "rof",
+      "title": "Nonlinear total variation based noise removal algorithms",
+      "authors": [
+        "Leonid I. Rudin",
+        "Stanley Osher",
+        "Emad Fatemi"
+      ],
+      "year": 1992,
+      "url": "https://www.sciencedirect.com/science/article/pii/016727899290242F",
+      "pages": [
+        10
+      ],
+      "verified_points": [
+        "全変動とノイズ統計に基づく画像ノイズ除去の原著"
+      ],
+      "limits": "出版社要旨・書誌を確認。現在の他手法に対する性能順位は引用しない。"
+    },
+    {
+      "key": "stuart",
+      "title": "Inverse problems: A Bayesian perspective",
+      "authors": [
+        "A. M. Stuart"
+      ],
+      "year": 2010,
+      "url": "https://doi.org/10.1017/S0962492910000061",
+      "pages": [
+        3,
+        11,
+        13
+      ],
+      "verified_points": [
+        "関数空間におけるベイズ逆問題、正則化、不確かさ"
+      ],
+      "limits": "仮定されたモデルに条件付けた枠組みである。"
+    },
+    {
+      "key": "dashti",
+      "title": "The Bayesian Approach To Inverse Problems",
+      "authors": [
+        "Masoumeh Dashti",
+        "Andrew M. Stuart"
+      ],
+      "year": 2015,
+      "url": "https://arxiv.org/abs/1302.6989",
+      "pages": [
+        11,
+        12
+      ],
+      "verified_points": [
+        "ベイズ逆問題の数学的構造と計算手法の著者公開講義ノート"
+      ],
+      "limits": "2013年初稿、2015年改訂版。実装の校正を自動で保証しない。"
+    },
+    {
+      "key": "nist",
+      "title": "Guidelines for Evaluating and Expressing the Uncertainty of NIST Measurement Results, Technical Note 1297",
+      "authors": [
+        "Barry N. Taylor",
+        "Chris E. Kuyatt"
+      ],
+      "year": 1994,
+      "url": "https://www.nist.gov/system/files/documents/2017/05/09/tn1297s.pdf",
+      "pages": [
+        6,
+        12
+      ],
+      "verified_points": [
+        "合成標準不確かさ、感度係数、共分散を含む一次近似の伝播則"
+      ],
+      "limits": "非線形性が強い場合に一次近似を無条件に用いない。"
+    },
+    {
+      "key": "oed",
+      "title": "Optimal Experimental Design for Infinite-dimensional Bayesian Inverse Problems Governed by PDEs: A Review",
+      "authors": [
+        "Alen Alexanderian"
+      ],
+      "year": 2021,
+      "url": "https://arxiv.org/abs/2005.12998",
+      "pages": [
+        14
+      ],
+      "verified_points": [
+        "推定の不確かさを減らすための測定点配置の理論と計算法"
+      ],
+      "limits": "有限の実機で配置の性能を独立に確認したものではない。"
+    }
+  ]
+}

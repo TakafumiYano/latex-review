@@ -1,0 +1,43 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setmainfont{texgyrepagella-regular.otf}[BoldFont=texgyrepagella-bold.otf,ItalicFont=texgyrepagella-italic.otf,BoldItalicFont=texgyrepagella-bolditalic.otf]
+\setCJKmainfont{HaranoAjiMincho-Regular.otf}
+\setCJKsansfont{HaranoAjiGothic-Medium.otf}
+\usepackage{graphicx,amsmath,xcolor}
+\usepackage[unicode,colorlinks=true,linkcolor=teal]{hyperref}
+\definecolor{ink}{HTML}{24384B}
+\renewcommand{\figurename}{図}
+\setlength{\parskip}{0.5em}
+\title{\color{ink}画像を見ながら原稿を直す\\[6pt]\large 観測データと正弦波モデルの例}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\section{観測とモデル}
+ノイズを含む観測値に、周期が既知の正弦波モデルを当てはめます。
+ここでは、動作確認のために生成した60点の合成データを使います。
+図\ref{fig:measurement}は外部のPNG画像を読み込んでいます。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{images/measurement.png}
+  \caption{青い点はノイズを含む観測値を、オレンジ色の実線は正弦波モデルによる最小二乗近似を表す。}
+  \label{fig:measurement}
+\end{figure}
+
+\section{どのように近似したか}
+観測値を $y_i$、時刻を $t_i$ とし、モデルを
+\[
+  \hat y(t)=a\sin(2\pi t)+b\cos(2\pi t)+c
+\]
+とします。二乗誤差 $\sum_i\{y_i-\hat y(t_i)\}^2$ が最小となるように
+係数 $a,b,c$ を求めました。点と曲線のずれは、このモデルでは説明しきれない成分です。
+
+\section{画像へのコメントを試す}
+アプリの「範囲を囲む」で図を選び、キャプションの修正を依頼できます。
+修正後は、図の色・凡例と説明文が一致しているかをPDF上で確認します。
+\end{document}

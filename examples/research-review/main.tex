@@ -1,0 +1,60 @@
+\documentclass[a4paper,nofonts,nobib,notitlepage]{tufte-handout}
+\usepackage{fontspec,xeCJK}
+\setmainfont{texgyrepagella-regular.otf}[BoldFont=texgyrepagella-bold.otf,ItalicFont=texgyrepagella-italic.otf,BoldItalicFont=texgyrepagella-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[BoldFont=texgyreheros-bold.otf]
+\setCJKmainfont{HaranoAjiMincho-Regular.otf}[BoldFont=HaranoAjiGothic-Medium.otf,ItalicFont=HaranoAjiMincho-Regular.otf,BoldItalicFont=HaranoAjiGothic-Medium.otf]
+\setCJKsansfont{HaranoAjiGothic-Medium.otf}[BoldFont=HaranoAjiGothic-Medium.otf]
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,array}
+\geometry{left=18mm,top=19mm,bottom=18mm,textwidth=129mm,marginparsep=6mm,marginparwidth=39mm,headsep=7mm}
+\definecolor{ink}{HTML}{203B4B}
+\definecolor{teal}{HTML}{087F8C}
+\definecolor{muted}{HTML}{596B77}
+\hypersetup{colorlinks=true,linkcolor=teal,citecolor=teal,urlcolor=teal,pdftitle={逆問題と計測・画像再構成の技術概観},pdfauthor={LaTeX Review research sample}}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\figurename}{図}
+\renewcommand{\tablename}{表}
+\renewcommand{\refname}{参考文献}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\scriptsize\color{muted}INVERSE PROBLEMS / RESEARCH ATLAS}
+\fancyhead[R]{\sffamily\scriptsize\color{muted}2026.12}
+\fancyfoot[R]{\sffamily\small\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\newcommand{\researchpage}[3]{\clearpage\phantomsection\label{page:#1}\pdfbookmark[1]{#1. #2}{topic#1}\noindent{\sffamily\small\color{teal}TECHNICAL ATLAS\quad /\quad #1}\par\vspace{3pt}{\sffamily\LARGE\color{ink}#2}\par{\small\color{muted}#3}\par\vspace{5pt}}
+\newcommand{\sources}[1]{\marginnote{\sffamily\footnotesize\textbf{参照資料}\par\cite{#1}\par\vspace{3pt}文末の番号から原資料へ移動できます。}}
+\newcommand{\researchfigure}[3]{\par\vspace{5pt}\begin{fullwidth}\noindent\includegraphics[width=\linewidth,height=72mm,keepaspectratio]{images/p#1.png}\par\vspace{3pt}\refstepcounter{figure}\label{fig:#3}{\fontsize{8.7}{12}\selectfont\textbf{図\thefigure}\quad #2\par}\end{fullwidth}\vspace{5pt}}
+\newcommand{\takeaway}[1]{\par\vspace{4pt}\noindent\textcolor{teal}{\rule{1.5pt}{11pt}}\quad\textbf{確認の焦点}\quad #1\par}
+\begin{document}
+\fontsize{10.2}{15.7}\selectfont
+\input{sections/p01}
+\input{sections/p02}
+\input{sections/p03}
+\input{sections/p04}
+\input{sections/p05}
+\input{sections/p06}
+\input{sections/p07}
+\input{sections/p08}
+\input{sections/p09}
+\input{sections/p10}
+\input{sections/p11}
+\input{sections/p12}
+\input{sections/p13}
+\input{sections/p14}
+\input{sections/p15}
+\input{sections/p16}
+\input{sections/p17}
+\input{sections/p18}
+\input{sections/p19}
+\input{sections/p20}
+\input{sections/p21}
+\input{sections/p22}
+\input{sections/p23}
+\input{sections/p24}
+\input{sections/p25}
+\input{sections/p26}
+\input{sections/p27}
+\input{sections/p28}
+\input{references}
+\end{document}
