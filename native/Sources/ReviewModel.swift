@@ -144,8 +144,9 @@ final class BackendController {
         }
         let fileManager = FileManager.default
         var environment = environmentOverride ?? ProcessInfo.processInfo.environment
+        let supportDirectory = Bundle.main.object(forInfoDictionaryKey: "LaTeXReviewSupportDirectory") as? String ?? "LaTeX Review"
         let support = environment["LATEX_REVIEW_SUPPORT_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("LaTeX Review", isDirectory: true)
+            ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(supportDirectory, isDirectory: true)
         try fileManager.createDirectory(at: support, withIntermediateDirectories: true)
         let node = resources.appendingPathComponent("runtime/node")
         let launcher = resources.appendingPathComponent("backend/native-launcher.mjs")
@@ -276,6 +277,19 @@ final class ReviewModel: ObservableObject {
     @Published var projectExportError: String?
     @Published var showingExportSavePanel = false
     @Published var lastExportedURL: URL?
+    @Published var showingGit = false
+    @Published var gitState: ProjectGitStatus?
+    @Published var gitError: String?
+    @Published var gitLoading = false
+    @Published var gitWorking = false
+    @Published var gitDiffLoading = false
+    @Published var gitDiff: ProjectGitDiff?
+    @Published var gitDiffTitle = ""
+    @Published var selectedGitPaths: Set<String> = []
+    @Published var gitCommitMessage = ""
+    @Published var gitAuthorName = ""
+    @Published var gitAuthorEmail = ""
+    @Published var gitBranchName = ""
     @Published private(set) var backendRecoveryNeeded = false
     @Published private(set) var startingBackend = false
     private(set) var baseURL: URL?
@@ -293,6 +307,11 @@ final class ReviewModel: ObservableObject {
     private var exportProjectRoot: String?
     private var connectionID = UUID()
     private var restartingBackend = false
+    private var gitProjectRoot: String?
+    private var gitRefreshID = UUID()
+    private var gitRefreshTask: Task<Void, Error>?
+    private var gitRefreshRoot: String?
+    private var gitDiffID = UUID()
 
     func start() async {
         guard !starting, !started else { return }
@@ -382,6 +401,7 @@ final class ReviewModel: ObservableObject {
 
     private func apply(_ next: ReviewState) async {
         let changedProject = state?.project?.root != next.project?.root
+        let finishedJob = state?.job?.status == "running" && next.job?.status != "running"
         state = next
         compiler = next.project?.engine ?? "auto"
         busy = requestInFlight || next.job?.status == "running"
@@ -390,10 +410,14 @@ final class ReviewModel: ObservableObject {
         if changedProject {
             closeDraft(); selectedCommentIDs.removeAll()
             closeProjectExport()
+            resetGit()
         }
         if let job = next.job { statusMessage = job.phase }
         else { statusMessage = next.project == nil ? "原稿を開いてください" : "PDFで対象を選んでコメントできます" }
         await loadPDFIfNeeded()
+        if finishedJob, showingGit, !gitWorking {
+            performGitAction { try await self.refreshGit() }
+        }
     }
 
     func loadPDFIfNeeded() async {
@@ -463,8 +487,151 @@ final class ReviewModel: ObservableObject {
     }
     func cancelJob() { run(allowBusy: true) { _ = try await self.transact("/api/jobs/cancel") } }
 
+    var gitBranchBlockedReason: String? {
+        if draftAnchor != nil || reanchoringComment != nil || !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "入力中のコメントを保存するか閉じてから、ブランチを作成・切り替えてください。"
+        }
+        if gitState?.conflicts == true { return "競合が残っています。原稿の競合を解決してから操作してください。" }
+        if gitState?.clean == false { return "変更をコミットしてから、ブランチを作成・切り替えてください。" }
+        return nil
+    }
+
+    func openGitPanel() {
+        guard state?.project != nil, !showingSource, !showingProjectExport, !showingGit else { return }
+        showingGit = true
+        gitError = nil
+        performGitAction { try await self.refreshGit() }
+    }
+
+    func closeGitPanel() {
+        guard !gitWorking else { return }
+        showingGit = false
+    }
+
+    func clearGitDiff() {
+        gitDiffID = UUID(); gitDiff = nil; gitDiffTitle = ""; gitDiffLoading = false
+    }
+
+    private func resetGit() {
+        showingGit = false
+        gitRefreshTask?.cancel(); gitRefreshTask = nil; gitRefreshRoot = nil
+        gitRefreshID = UUID(); gitDiffID = UUID()
+        gitProjectRoot = nil; gitState = nil
+        gitError = nil; gitLoading = false; gitDiffLoading = false
+        gitDiff = nil; gitDiffTitle = ""
+        selectedGitPaths = []; gitCommitMessage = ""
+        gitAuthorName = ""; gitAuthorEmail = ""; gitBranchName = ""
+    }
+
+    // Git is refreshed on demand rather than spawning a Git process during
+    // every PDF/comment poll. The root and generation checks reject responses
+    // belonging to a project which has since been closed.
+    func refreshGit() async throws {
+        guard let root = state?.project?.root else { throw ReviewFailure(message: "先に原稿を開いてください。") }
+        if let pending = gitRefreshTask, gitRefreshRoot == root {
+            try await pending.value
+            return
+        }
+        let generation = UUID(); gitRefreshID = generation
+        gitLoading = true; gitRefreshRoot = root
+        let pending = Task { @MainActor in try await self.fetchGitStatus(root: root, generation: generation) }
+        gitRefreshTask = pending
+        try await pending.value
+    }
+
+    private func fetchGitStatus(root: String, generation: UUID) async throws {
+        defer {
+            if gitRefreshID == generation {
+                gitLoading = false; gitRefreshTask = nil; gitRefreshRoot = nil
+            }
+        }
+        let next: ProjectGitStatus = try await request("/api/git")
+        guard gitRefreshID == generation, state?.project?.root == root else { throw CancellationError() }
+        let firstLoad = gitProjectRoot != root || gitState == nil
+        let previousSnapshot = gitState?.snapshot
+        gitState = next; gitProjectRoot = root
+        let selectable = Set(next.changes.filter(\.selectable).map(\.path))
+        selectedGitPaths.formIntersection(selectable)
+        if firstLoad {
+            gitAuthorName = next.author.name; gitAuthorEmail = next.author.email
+        }
+        if previousSnapshot != nil && previousSnapshot != next.snapshot {
+            gitDiffID = UUID(); gitDiff = nil; gitDiffTitle = ""; gitDiffLoading = false
+        }
+    }
+
+    func loadGitDiff(path: String? = nil, commit: String? = nil) async throws {
+        guard let root = state?.project?.root, root == gitProjectRoot else { throw ReviewFailure(message: "Gitの状態を更新してください。") }
+        let queryCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let query = path.map { "path=" + ($0.addingPercentEncoding(withAllowedCharacters: queryCharacters) ?? "") }
+            ?? commit.map { "commit=" + ($0.addingPercentEncoding(withAllowedCharacters: queryCharacters) ?? "") }
+        let endpoint = "/api/git/diff" + (query.map { "?" + $0 } ?? "")
+        let generation = UUID(); gitDiffID = generation
+        gitDiffLoading = true; gitDiff = nil
+        gitDiffTitle = path ?? commit.map { "コミット " + String($0.prefix(8)) } ?? "変更内容"
+        defer { if gitDiffID == generation { gitDiffLoading = false } }
+        let difference: ProjectGitDiff = try await request(endpoint)
+        guard gitDiffID == generation, state?.project?.root == root else { throw CancellationError() }
+        gitDiff = difference
+    }
+
+    func initializeGit(name: String, email: String) async throws {
+        try await mutateGit("/api/git/init", body: ["name": name, "email": email])
+        if let author = gitState?.author { gitAuthorName = author.name; gitAuthorEmail = author.email }
+    }
+
+    func commitGit(message: String, paths: Set<String>) async throws {
+        guard let snapshot = gitState?.snapshot else { throw ReviewFailure(message: "Gitの状態を更新してください。") }
+        try await mutateGit("/api/git/commit", body: ["message": message, "paths": paths.sorted(), "snapshot": snapshot])
+        gitCommitMessage = ""; selectedGitPaths = []
+    }
+
+    func createGitBranch(name: String, from commit: String? = nil) async throws {
+        if let reason = gitBranchBlockedReason { throw ReviewFailure(message: reason) }
+        guard let snapshot = gitState?.snapshot else { throw ReviewFailure(message: "Gitの状態を更新してください。") }
+        var body: [String: Any] = ["name": name, "snapshot": snapshot]
+        if let commit { body["from"] = commit }
+        try await mutateGit("/api/git/branch", body: body)
+        gitBranchName = ""
+    }
+
+    func switchGitBranch(to branch: String) async throws {
+        if let reason = gitBranchBlockedReason { throw ReviewFailure(message: reason) }
+        guard let snapshot = gitState?.snapshot else { throw ReviewFailure(message: "Gitの状態を更新してください。") }
+        try await mutateGit("/api/git/switch", body: ["branch": branch, "snapshot": snapshot])
+    }
+
+    private func mutateGit(_ endpoint: String, body: [String: Any]) async throws {
+        guard !busy, !gitWorking, !gitLoading, let root = state?.project?.root, root == gitProjectRoot else {
+            throw ReviewFailure(message: "現在の処理が完了し、Gitの状態を更新してから操作してください。")
+        }
+        requestInFlight = true; gitWorking = true; busy = true; gitError = nil
+        gitRefreshID = UUID(); gitDiffID = UUID()
+        gitDiff = nil; gitDiffTitle = ""; gitDiffLoading = false
+        defer { requestInFlight = false; gitWorking = false; busy = state?.job?.status == "running" }
+        do {
+            let next: ReviewState = try await request(endpoint, method: "POST", body: body)
+            guard state?.project?.root == root, next.project?.root == root else { throw CancellationError() }
+            await apply(next)
+            try await refreshGit()
+        } catch {
+            if state?.project?.root == root { try? await refreshGit() }
+            throw error
+        }
+    }
+
+    func performGitAction(_ action: @escaping @MainActor () async throws -> Void) {
+        gitError = nil
+        let root = state?.project?.root
+        Task { @MainActor in
+            do { try await action() }
+            catch is CancellationError { }
+            catch { if state?.project?.root == root { gitError = error.localizedDescription } }
+        }
+    }
+
     func openProjectExport() {
-        guard !busy, state?.project != nil, !showingProjectExport, !showingSource else { return }
+        guard !busy, state?.project != nil, !showingProjectExport, !showingSource, !showingGit else { return }
         Task { @MainActor in
             do { try await prepareProjectExport() }
             catch { errorMessage = error.localizedDescription }
@@ -474,7 +641,7 @@ final class ReviewModel: ObservableObject {
     // Kept separate from the save panel so native integration tests can exercise
     // exactly the same build/preview/export path without automating a file chooser.
     func prepareProjectExport() async throws {
-        guard !busy, !showingExportSavePanel, !showingSource, let opened = state?.project else {
+        guard !busy, !showingExportSavePanel, !showingSource, !showingGit, let opened = state?.project else {
             throw ReviewFailure(message: "現在の処理が完了してから、原稿一式を書き出してください。")
         }
         requestInFlight = true; busy = true

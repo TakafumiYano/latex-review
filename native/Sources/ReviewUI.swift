@@ -81,9 +81,13 @@ struct ReviewRootView: View {
                 .disabled(working)
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { model.openGitPanel() } label: { Label("原稿のGit管理", systemImage: "arrow.triangle.branch") }
+                    .help("変更のコミット・履歴・ブランチ")
+                    .disabled(project == nil || model.showingGit || model.showingProjectExport || model.showingSource)
+                    .accessibilityIdentifier("review.git.open")
                 Button { model.openProjectExport() } label: { Label("原稿一式をZIPに書き出す", systemImage: "square.and.arrow.up") }
                     .help("PDF・原稿・画像をまとめて共有")
-                    .disabled(project == nil || working || model.showingProjectExport || model.showingSource)
+                    .disabled(project == nil || working || model.showingProjectExport || model.showingSource || model.showingGit)
                 Button { model.documentComment() } label: { Label("全体にコメント", systemImage: "text.bubble") }
                     .disabled(project == nil || working)
                 Button { model.build() } label: { Label("PDFを更新", systemImage: "arrow.clockwise") }
@@ -94,6 +98,9 @@ struct ReviewRootView: View {
         .sheet(isPresented: $model.showingSource) { sourceSheet }
         .sheet(isPresented: $model.showingProjectExport) {
             ProjectExportSheet(model: model)
+        }
+        .sheet(isPresented: $model.showingGit) {
+            GitReviewSheet(model: model)
         }
         .onChange(of: job?.id) { _ in logsExpanded = job?.status == "running" }
         .onChange(of: job?.status) { status in

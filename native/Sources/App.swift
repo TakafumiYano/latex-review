@@ -40,7 +40,7 @@ struct LaTeXReviewApplication: App {
                 Button("PDFを更新") { model.build() }.keyboardShortcut("r").disabled(model.busy || model.state?.project == nil)
                 Button("原稿一式をZIPに書き出す…") { model.openProjectExport() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
-                    .disabled(model.busy || model.state?.project == nil || model.showingProjectExport || model.showingSource)
+                    .disabled(model.busy || model.state?.project == nil || model.showingProjectExport || model.showingSource || model.showingGit)
             }
             CommandMenu("レビュー") {
                 Button("文書全体にコメント") { model.documentComment() }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.busy || model.state?.project == nil)
@@ -48,6 +48,11 @@ struct LaTeXReviewApplication: App {
                 Button("選択したコメントをCodexへ") { model.revise() }.keyboardShortcut(.return, modifiers: [.command, .shift]).disabled(model.busy || model.selectedCommentIDs.isEmpty)
                 Divider()
                 Button("処理を停止") { model.cancelJob() }.disabled(model.state?.job?.status != "running")
+            }
+            CommandMenu("Git") {
+                Button("原稿のGit管理…") { model.openGitPanel() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(model.state?.project == nil || model.showingGit || model.showingSource || model.showingProjectExport)
             }
         }
     }

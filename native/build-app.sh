@@ -5,6 +5,12 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="${LATEX_REVIEW_DIST_DIR:-$PROJECT_ROOT/dist}"
 APP_NAME="LaTeX Review.app"
+VARIANT="${LATEX_REVIEW_VARIANT:-standard}"
+case "$VARIANT" in
+    standard) ;;
+    git-preview) APP_NAME="LaTeX Review Git.app" ;;
+    *) echo "Unknown app variant: $VARIANT" >&2; exit 1 ;;
+esac
 FINAL_APP="$DIST_DIR/$APP_NAME"
 TARGET_ARCH="$(uname -m)"
 
@@ -71,6 +77,12 @@ RESOURCES="$CONTENTS/Resources"
 BACKEND="$RESOURCES/backend"
 mkdir -p "$CONTENTS/MacOS" "$RESOURCES/runtime" "$BACKEND/lib" "$BACKEND/examples/demo"
 cp "$SCRIPT_DIR/Info.plist" "$CONTENTS/Info.plist"
+if [[ "$VARIANT" == git-preview ]]; then
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.latexreview.desktop.git-preview' "$CONTENTS/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName LaTeXレビュー Git' "$CONTENTS/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleName LaTeXレビュー Git' "$CONTENTS/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :LaTeXReviewSupportDirectory string LaTeX Review Git' "$CONTENTS/Info.plist"
+fi
 /usr/bin/plutil -lint "$CONTENTS/Info.plist"
 # The included Node runtime currently requires macOS 13.5. Do not advertise an
 # older deployment target than either the UI or the selected runtime supports.

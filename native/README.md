@@ -16,6 +16,14 @@ Node.jsは、Codexのローカル実行環境、ChatGPTアプリ、PATHの順に
 
 `LATEX_REVIEW_DIST_DIR` で出力フォルダを変更できます。ビルドスクリプトはApplicationsフォルダへのインストールを行いません。
 
+Git機能版を既存版と並べて試す場合は次を使います。
+
+```sh
+LATEX_REVIEW_VARIANT=git-preview LATEX_REVIEW_DIST_DIR="$PWD/dist/git-preview" bash native/build-app.sh
+```
+
+`LaTeX Review Git.app` を作り、別のbundle IDと `~/Library/Application Support/LaTeX Review Git/` を使います。既存アプリの設定・サンプルとは分離されます。文書を開くとその文書内の `.latex-review` は共用になるため、同じ原稿を複数のアプリから同時に編集しないでください。
+
 ## 同梱内容と保存先
 
 - SwiftUI / PDFKitのネイティブ実行ファイル
@@ -25,7 +33,7 @@ Node.jsは、Codexのローカル実行環境、ChatGPTアプリ、PATHの順に
 
 ブラウザ版の画面、PDF.js、node_modules、既存コメントやユーザー設定は同梱しません。アプリの処理サービスはループバック接続を使います。App Transport SecurityのHTTP例外はローカル接続に限定しています。
 
-サンプル原稿は書き込み可能なアプリ用フォルダへコピーして利用します。実際の文書のコメントとコンパイル情報は、その文書フォルダ内の `.latex-review` に保存されます。バージョン管理は行いません。
+サンプル原稿は書き込み可能なアプリ用フォルダへコピーして利用します。実際の文書のコメントとコンパイル情報は、その文書フォルダ内の `.latex-review` に保存されます。「Git」画面で有効にした原稿は `.git` に履歴を保存します。コメントと一時ビルドはGit管理対象に含めません。
 
 ## 実行に必要なもの
 
@@ -54,6 +62,8 @@ Macアプリで `⌘O` を押し、開発フォルダ内のメイン原稿を選
 
 ZIPの `source/` は選択した原稿・図・文献等、`preview/` は最新の組版済みPDF、`README.txt` はメイン原稿と組版コマンドの説明です。プロジェクト内の相対配置を保持します。アプリ内コメント・切り抜き画像・処理ログ・一時ビルドは共有しません。原稿中の `%` コメントは原稿の一部としてそのまま渡ります。
 
+Gitの `.git` もZIP対象外です。Git管理の手順と対応範囲は [ルートのREADME](../README.md#原稿のgit管理) を参照してください。
+
 参照関係の完全な自動解析ではないため、不要な候補を外し、必要な補助ファイルを選んでください。外部ファイルとシンボリックリンク先、システムフォントやTeX環境は同梱されません。確認後にファイルやPDFが変わった場合は再確認が必要です。上限は候補とPDFの合計256MiB、候補5,000ファイルです。ZIP生成はNode標準ライブラリで行い、日本語ファイル名をUTF-8で記録します。
 
 ## 使用しているソフトウェア
@@ -66,7 +76,7 @@ Node.jsのライセンスはMITで、組み込まれた各コンポーネント�
 
 このMacでは、ネイティブ画面のPDFKit選択とAppKitの選択完了イベントからコメントを保存し、実際のCodexによる原稿修正、再コンパイル、更新されたPDFKit文書の本文確認まで通しました。座標の往復変換、範囲のPNG化、終了後に処理サービスが残らないことも確認済みです。結果は開発フォルダの `test-output/native-smoke/native-report.json`、実ウィンドウの表示確認は `test-output/native-window.png` にあります。
 
-バックエンドの自動テストは30件です。プロジェクトのルートで実行します。
+バックエンドの自動テストはプロジェクトのルートで実行します。Gitの検証は一時ディレクトリに実リポジトリを作り、実際のコミット、選択したファイルだけの記録、古い確認内容の拒否、ブランチ切替とPDFの更新を検査します。
 
 ```sh
 node --test tests/*.test.mjs
@@ -76,6 +86,7 @@ node --test tests/*.test.mjs
 
 | ソース | 主な検査対象 |
 | --- | --- |
+| `native/Tests/GitProjectSmoke.swift` | 画像入り原稿のGit初期化・コミット・日本語差分、ブランチ切替と実PDF再生成、過去版の復元、未保存コメントの保護 |
 | `native/Tests/NativeSmoke.swift` | 日本語の文字選択、コメント保存、実Codex修正、更新PDF |
 | `native/Tests/ImageProjectSmoke.swift` | 外部画像の範囲選択、PNG添付、キャプション修正、本文・元画像の保持 |
 | `native/Tests/LongDocumentSmoke.swift` | 30ページの表示・移動・リンク、別々の原稿に対応する本文/図コメント、修正と再コンパイル、PNGの保持、位置の選び直し |
@@ -86,6 +97,8 @@ node --test tests/*.test.mjs
 | `native/Tests/BackendReconnectSmoke.swift` | 実サービスの停止と再接続、原稿・PDF・保存済みコメント・未保存コメントの保持 |
 
 0.2.1では、PDF更新前のページを `PDFDocument.index(for:)` に渡した際の `NSNotFound + 1` によるクラッシュを、ページ所属の検査と古い選択の破棄で修正しました。また、SwiftUIのモーダルエラー表示で起きたウィンドウ制約の再計算ループを避けるため、エラーを通常画面内の閉じられるパネルへ変更しました。どちらも旧版の隔離テストで再現し、修正版を同じ条件で検証しています。
+
+Git機能のネイティブ検証は、上記の `git-preview` をビルド後、`bash native/Tests/run-git-smoke.sh` で実行できます。別の出力先を使う場合は、第一引数にアプリ、第二引数に未使用の結果フォルダを指定します。システムの一時ディレクトリに原稿をコピーし、実Git・TeXとアプリの本番モデルを使います。SwiftUIの画面とスクリーンショットを確認しますが、操作呼び出しはモデル経由です。Codexは呼び出しません。結果は `test-output/git-native-*/git-project-report.json` に保存します。
 
 改稿の統合テストは実際のCodexを呼び出して指定した原稿を書き換えます。ZIP共有のテストはCodexを呼び出しません。実行にはTeXコンパイラ、テスト専用のアプリバンドルと原稿コピーを使います。アプリバンドルには通常のビルドと同じResourcesを置き、`Sources/App.swift` の代わりに対象のテストソースをエントリポイントとしてコンパイルします。
 
