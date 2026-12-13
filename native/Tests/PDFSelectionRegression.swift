@@ -57,6 +57,10 @@ struct PDFSelectionRegression {
             let line = NSAttributedString(string: "前文です。対象の日本語テキスト。後文です。 Page \(number)",
                                           attributes: [.font: NSFont.systemFont(ofSize: 16)])
             CTLineDraw(CTLineCreateWithAttributedString(line), context)
+            // A figure with no text exercises region comments independently
+            // of PDFKit's selectable text layer.
+            context.setFillColor(CGColor(gray: 0.25, alpha: 1))
+            context.fill(CGRect(x: 40, y: 80, width: 100, height: 60))
             context.endPDFPage()
         }
         context.closePDF()
@@ -117,15 +121,38 @@ struct PDFSelectionRegression {
                     "A multi-page selection must return an explanatory error without a comment")
         passed.append("multi-page text selection is rejected safely")
 
-        let crop = NSRect(x: 35, y: 690, width: 280, height: 30)
+        let currentPage = newDocument.page(at: 0)!
+        let crop = try selection(in: newDocument).bounds(for: currentPage).insetBy(dx: -3, dy: -3)
         harness.coordinator.captureRegion(page: oldPage, rect: crop)
         try require(harness.anchors.count == 1, "An old-page region must not create a comment")
-        harness.coordinator.captureRegion(page: newDocument.page(at: 0)!, rect: crop)
+        harness.coordinator.captureRegion(page: currentPage, rect: crop)
         try require(harness.anchors.count == 2 && harness.anchors[1].page == 1 && harness.anchors[1].kind == "region",
                     "A current-page region must create the correct anchor")
+        try require(harness.anchors[1].quote.contains("対象の日本語テキスト。"),
+                    "A region around Japanese prose must retain its text for source lookup")
         try require(harness.images[1]?.hasPrefix("data:image/png;base64,") == true,
                     "A current-page region must retain its PNG preview")
-        passed.append("stale regions are ignored and valid regions retain the PNG preview")
+        passed.append("stale regions are ignored; Japanese prose regions retain quote and PNG preview")
+
+        let visualHarness = SelectionHarness(document: newDocument)
+        defer { visualHarness.stop() }
+        for (index, rect) in [NSRect(x: 40, y: 80, width: 100, height: 60),
+                              NSRect(x: 400, y: 80, width: 100, height: 60)].enumerated() {
+            visualHarness.coordinator.captureRegion(page: currentPage, rect: rect)
+            try require(visualHarness.anchors.count == index + 1 && visualHarness.errors.isEmpty,
+                        "A figure-only or blank region must still create a comment")
+            try require(visualHarness.anchors[index].kind == "region" && visualHarness.anchors[index].quote.isEmpty,
+                        "A region with no text must preserve an empty quote")
+            let prefix = "data:image/png;base64,"
+            guard let image = visualHarness.images[index], image.hasPrefix(prefix),
+                  let data = Data(base64Encoded: String(image.dropFirst(prefix.count))),
+                  let bitmap = NSBitmapImageRep(data: data) else {
+                throw ReviewFailure(message: "A figure-only or blank region must retain a decodable PNG")
+            }
+            try require(bitmap.pixelsWide > 1 && bitmap.pixelsHigh > 1,
+                        "A region without text must retain a nonempty visual crop")
+        }
+        passed.append("figure-only and blank regions retain empty quotes and valid PNG previews")
 
         // The delayed mouse-up capture must not reinterpret a new selection as
         // belonging to the document/build that received the original event.

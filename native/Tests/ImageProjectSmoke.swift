@@ -128,15 +128,8 @@ final class ImageProjectSmokeRunner {
     }
 
     private func selectRegion(view: PDFView, overlay: PDFRegionOverlay, page: PDFPage, buildID: String?) async throws {
-        let controls = descendants(of: NSSegmentedControl.self, in: window.contentView)
-        if let picker = controls.first(where: { $0.segmentCount == 2 }) {
-            let targetIndex = (0..<picker.segmentCount).first(where: { picker.label(forSegment: $0)?.contains("範囲") == true }) ?? 1
-            picker.selectedSegment = targetIndex
-            picker.setSelected(true, forSegment: targetIndex)
-            _ = picker.sendAction(picker.action, to: picker.target)
-            for _ in 0..<3 { if overlay.isEnabled { break }; try await Task.sleep(nanoseconds: 1_000_000_000) }
-        }
-        report["modePickerActionVerified"] = overlay.isEnabled
+        try await waitUntil("範囲選択の有効化", timeout: 10) { overlay.isEnabled }
+        report["alwaysOnRegionSelectionVerified"] = overlay.isEnabled
         view.go(to: imageRect, on: page)
         try await Task.sleep(nanoseconds: 1_000_000_000)
         let regionInView = view.convert(imageRect, from: page)
@@ -151,16 +144,15 @@ final class ImageProjectSmokeRunner {
             for _ in 0..<5 { if model.draftAnchor?.kind == "region" { break }; try await Task.sleep(nanoseconds: 1_000_000_000) }
         }
         if model.draftAnchor?.kind == "region", model.draftImageData != nil {
-            report["selectionPath"] = "production mode picker + posted native down/drag/up"
+            report["selectionPath"] = "always-on region overlay + posted native down/drag/up"
             report["nativeRegionGestureVerified"] = true
             return
         }
 
         // This fallback still exercises the production coordinate conversion,
         // crop generation, coordinator callback, and model flow. It does not
-        // claim to verify native event routing or the picker binding.
+        // claim to verify native event routing.
         model.closeDraft()
-        overlay.isEnabled = true
         overlay.mouseDown(with: try event(.leftMouseDown, at: start, number: 20))
         overlay.mouseDragged(with: try event(.leftMouseDragged, at: end, number: 21))
         overlay.mouseUp(with: try event(.leftMouseUp, at: end, number: 22))
@@ -177,7 +169,8 @@ final class ImageProjectSmokeRunner {
             throw ReviewFailure(message: "画像の選択範囲をコメントに変換できません。")
         }
         model.beginDraft(anchor: ReviewAnchor(kind: "region", page: (view.document?.index(for: page) ?? 0) + 1,
-                                             rects: [rect], buildId: buildID, pageWidth: Double(bounds.width),
+                                             rects: [rect],
+                                             quote: String((page.selection(for: imageRect)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(20_000)), buildId: buildID, pageWidth: Double(bounds.width),
                                              pageHeight: Double(bounds.height), rotation: page.rotation), imageData: image)
         report["selectionPath"] = "PDFReviewGeometry + model.beginDraft fallback"
         report["nativeRegionGestureVerified"] = false

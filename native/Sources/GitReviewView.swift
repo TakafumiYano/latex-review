@@ -62,6 +62,14 @@ struct GitReviewSheet: View {
     }
     private var selectable: Set<String> { Set(status?.changes.filter(\.selectable).map(\.path) ?? []) }
     private var branchBlocked: Bool { locked || model.gitBranchBlockedReason != nil || status?.head == nil }
+    private var sheetSize: CGSize {
+        let available = (NSApp.mainWindow?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 820)
+        return CGSize(width: max(620, min(940, available.width - 64)),
+                      height: max(440, min(690, available.height - 100)))
+    }
+    private var listHeight: CGFloat { max(120, sheetSize.height - 420) }
+    private var sidebarColor: Color { Color(nsColor: .windowBackgroundColor) }
+    private var contentColor: Color { Color(nsColor: .textBackgroundColor) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,11 +79,12 @@ struct GitReviewSheet: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     ScrollView {
-                        Text(verbatim: error).font(.callout).textSelection(.enabled)
+                        Text(verbatim: error).font(.system(size: 12)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 66)
                     Button { model.gitError = nil } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless).help("エラー表示を閉じる")
+                        .accessibilityLabel("エラー表示を閉じる")
                         .accessibilityIdentifier("git.error.dismiss")
                 }
                 .padding(12).background(Color.orange.opacity(0.08))
@@ -86,7 +95,10 @@ struct GitReviewSheet: View {
             Divider()
             footer
         }
-        .frame(width: 990, height: 720)
+        .font(.system(size: 13))
+        .controlSize(.small)
+        .background(sidebarColor)
+        .frame(width: sheetSize.width, height: sheetSize.height)
         .interactiveDismissDisabled(model.gitWorking)
         .onChange(of: tab) { _ in
             // A diff belongs to its selected row, not to the newly opened tab.
@@ -96,28 +108,31 @@ struct GitReviewSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.system(size: 25)).foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("原稿のGit管理").font(.title2.weight(.semibold))
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("原稿のGit管理").font(.system(size: 13, weight: .semibold))
                 Text(model.state?.project?.root ?? "")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             if let status, status.initialized {
                 Label(status.detached ? "ブランチ未選択" : status.branch ?? "最初のコミット前", systemImage: "arrow.triangle.branch")
-                    .font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 240, alignment: .trailing)
                     .accessibilityIdentifier("git.currentBranch")
             }
             Button {
                 model.performGitAction { try await model.refreshGit() }
             } label: { Label("更新", systemImage: "arrow.clockwise") }
                 .disabled(model.gitLoading || model.gitWorking)
+                .help("Gitの状態を更新")
+                .accessibilityLabel("Gitの状態を更新")
                 .accessibilityIdentifier("git.refresh")
-        }.padding(20)
+        }.padding(.horizontal, 18).padding(.vertical, 14)
     }
 
     @ViewBuilder private var content: some View {
@@ -133,12 +148,14 @@ struct GitReviewSheet: View {
                     HStack {
                         Picker("Gitの表示", selection: $tab) {
                             ForEach(GitTab.allCases) { value in Text(value.title).tag(value) }
-                        }.pickerStyle(.segmented).frame(width: 340)
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 270)
+                            .accessibilityIdentifier("git.tabs")
                         Spacer()
                         Label(status.clean ? "すべて記録済み" : "未記録の変更 \(status.changes.count)件",
                               systemImage: status.clean ? "checkmark.circle" : "pencil.circle")
-                            .font(.callout).foregroundStyle(status.clean ? Color.green : Color.secondary)
-                    }.padding(.horizontal, 20).padding(.vertical, 14)
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }.padding(.horizontal, 18).padding(.vertical, 10)
                     Divider()
                     switch tab {
                     case .changes: changesPane
@@ -155,67 +172,77 @@ struct GitReviewSheet: View {
     }
 
     private func unavailable(_ reason: String) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "folder.badge.questionmark").font(.system(size: 40)).foregroundStyle(.secondary)
-            Text("この原稿ではGit操作を開始できません").font(.headline)
+        VStack(spacing: 12) {
+            Image(systemName: "folder.badge.questionmark").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("この原稿ではGit操作を開始できません").font(.system(size: 13, weight: .semibold))
             Text(verbatim: reason).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .textSelection(.enabled).frame(maxWidth: 610)
-        }.padding(36)
+        }.padding(28)
     }
 
     private var introduction: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Label("原稿の変更を、区切りごとに記録します", systemImage: "clock.arrow.circlepath")
-                .font(.title3.weight(.semibold))
-            Text("原稿フォルダにGitリポジトリを作成します。修正後のPDFを確認し、原稿や画像を選んでコミットできます。試したい変更は、別のブランチで進められます。")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            authorFields
-            Text("作者名とメールアドレスはコミットの履歴に残ります。設定はこの原稿フォルダに保存します。")
-                .font(.caption).foregroundStyle(.secondary)
-            Button("Git管理を開始") {
-                model.performGitAction { try await model.initializeGit(name: model.gitAuthorName, email: model.gitAuthorEmail) }
-            }.buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(locked || model.gitAuthorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.gitAuthorEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityIdentifier("git.initialize")
-            Text("GitHubへのアップロードは行いません。アプリのコメント・処理ログ・生成途中のファイルは記録対象から除外します。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: 610).padding(32)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Label("原稿の変更を、区切りごとに記録します", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("原稿フォルダにGitリポジトリを作成します。修正後のPDFを確認し、原稿や画像を選んでコミットできます。試したい変更は、別のブランチで進められます。")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                authorFields
+                Text("作者名とメールアドレスはコミットの履歴に残ります。設定はこの原稿フォルダに保存します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Git管理を開始") {
+                    model.performGitAction { try await model.initializeGit(name: model.gitAuthorName, email: model.gitAuthorEmail) }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(locked || model.gitAuthorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.gitAuthorEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("git.initialize")
+                Text("GitHubへのアップロードは行いません。アプリのコメント・処理ログ・生成途中のファイルは記録対象から除外します。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: 500, alignment: .leading).padding(28)
+                .frame(maxWidth: .infinity)
+        }
     }
 
     private var changesPane: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Toggle("すべて選択", isOn: Binding(
-                        get: { !selectable.isEmpty && selectable.isSubset(of: model.selectedGitPaths) },
-                        set: { model.selectedGitPaths = $0 ? selectable : [] }
-                    )).toggleStyle(.checkbox).disabled(locked || selectable.isEmpty)
-                    Spacer()
-                    Text("\(model.selectedGitPaths.count)件選択").font(.caption).foregroundStyle(.secondary)
-                }
-                changeList
-                if status?.indexDirty == true || status?.conflicts == true {
-                    Text(status?.conflicts == true ? "競合を解決してからコミットしてください。" : "外部でステージした変更があります。外部のGitツールでコミットするか、ステージを解除してから操作してください。")
-                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                }
-                if status?.detached == true {
-                    Text(status?.clean == true
-                         ? "ブランチが選ばれていません。「ブランチ」で作業ブランチを作成してからコミットしてください。"
-                         : "ブランチが選ばれていません。変更を残したまま外部のGitツールで現在位置からブランチを作成し、「更新」してください。")
-                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                }
-                authorSettings
-                Text("コミットメッセージ").font(.callout.weight(.medium))
-                TextField("例：第2章の説明と図を更新", text: $model.gitCommitMessage)
-                    .textFieldStyle(.roundedBorder).disabled(locked)
-                    .accessibilityIdentifier("git.commit.message")
-                Button("選択したファイルをコミット") {
-                    model.performGitAction { try await model.commitGit(message: model.gitCommitMessage, paths: model.selectedGitPaths) }
-                }.buttonStyle(.borderedProminent)
-                    .disabled(locked || missingAuthor || model.selectedGitPaths.isEmpty || model.gitCommitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || status?.indexDirty == true || status?.conflicts == true || status?.detached == true)
-                    .accessibilityIdentifier("git.commit")
-            }.padding(16).frame(minWidth: 330, idealWidth: 365, maxWidth: 420)
-            differencePane.frame(minWidth: 400)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Toggle("すべて選択", isOn: Binding(
+                            get: { !selectable.isEmpty && selectable.isSubset(of: model.selectedGitPaths) },
+                            set: { model.selectedGitPaths = $0 ? selectable : [] }
+                        )).toggleStyle(.checkbox).disabled(locked || selectable.isEmpty)
+                        Spacer()
+                        Text("\(model.selectedGitPaths.count)件選択").font(.caption).foregroundStyle(.secondary)
+                    }
+                    changeList.frame(height: listHeight)
+                    if status?.indexDirty == true || status?.conflicts == true {
+                        Text(status?.conflicts == true ? "競合を解決してからコミットしてください。" : "外部でステージした変更があります。外部のGitツールでコミットするか、ステージを解除してから操作してください。")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if status?.detached == true {
+                        Text(status?.clean == true
+                             ? "ブランチが選ばれていません。「ブランチ」で作業ブランチを作成してからコミットしてください。"
+                             : "ブランチが選ばれていません。変更を残したまま外部のGitツールで現在位置からブランチを作成し、「更新」してください。")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    authorSettings
+                    Divider().padding(.vertical, 2)
+                    Text("コミットメッセージ").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    TextField("例：第2章の説明と図を更新", text: $model.gitCommitMessage)
+                        .textFieldStyle(.roundedBorder).disabled(locked)
+                        .accessibilityLabel("コミットメッセージ")
+                        .accessibilityIdentifier("git.commit.message")
+                    Button("選択したファイルをコミット") {
+                        model.performGitAction { try await model.commitGit(message: model.gitCommitMessage, paths: model.selectedGitPaths) }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(locked || missingAuthor || model.selectedGitPaths.isEmpty || model.gitCommitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || status?.indexDirty == true || status?.conflicts == true || status?.detached == true)
+                        .accessibilityIdentifier("git.commit")
+                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minWidth: 270, idealWidth: 320, maxWidth: 370)
+            .background(sidebarColor)
+            differencePane.frame(minWidth: 300)
         }
     }
 
@@ -223,11 +250,12 @@ struct GitReviewSheet: View {
         ScrollView {
             if status?.changes.isEmpty == true {
                 VStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle").font(.title).foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle").font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text("未記録の変更はありません").font(.callout)
                     Text("原稿を修正したら「更新」で確認できます。")
                         .font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity).padding(.vertical, 35)
+                }.frame(maxWidth: .infinity).padding(.vertical, 28)
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(status?.changes ?? []) { file in
@@ -239,28 +267,32 @@ struct GitReviewSheet: View {
                             Button {
                                 model.performGitAction { try await model.loadGitDiff(path: file.path) }
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(verbatim: file.path).font(.system(size: 12, design: .monospaced))
                                         .lineLimit(2).truncationMode(.middle).foregroundStyle(.primary)
-                                    Text(file.blockedReason ?? file.label).font(.caption2)
+                                    Text(file.blockedReason ?? file.label).font(.system(size: 11))
                                         .foregroundStyle(file.selectable ? Color.secondary : Color.orange)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain).disabled(model.gitWorking || !file.selectable)
-                        }.padding(9)
-                        Divider()
+                                .accessibilityLabel("\(file.path)の差分を表示")
+                        }.padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(model.gitDiffTitle == file.path ? Color.accentColor.opacity(0.10) : Color.clear)
+                        Divider().padding(.leading, 32)
                     }
                 }
             }
         }.frame(maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.2)))
+            .background(contentColor)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
     }
 
     private var authorFields: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            TextField("作者名", text: $model.gitAuthorName).accessibilityIdentifier("git.author.name")
-            TextField("メールアドレス", text: $model.gitAuthorEmail).accessibilityIdentifier("git.author.email")
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("作者名", text: $model.gitAuthorName)
+                .accessibilityLabel("作者名").accessibilityIdentifier("git.author.name")
+            TextField("メールアドレス", text: $model.gitAuthorEmail)
+                .accessibilityLabel("作者のメールアドレス").accessibilityIdentifier("git.author.email")
         }.textFieldStyle(.roundedBorder).disabled(locked)
     }
 
@@ -297,83 +329,94 @@ struct GitReviewSheet: View {
 
     private var historyPane: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("コミット履歴").font(.headline)
-                if status?.history.isEmpty == true {
-                    Text("最初のコミットを作成すると、ここに履歴が表示されます。")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 6) {
-                            ForEach(status?.history ?? []) { commit in
-                                Button {
-                                    selectedHistory = commit.id
-                                    model.performGitAction { try await model.loadGitDiff(commit: commit.id) }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(verbatim: commit.message).font(.callout.weight(.medium)).lineLimit(3)
-                                        Text("\(commit.shortId) · \(commit.author)").font(.caption).foregroundStyle(.secondary)
-                                        Text(formattedDate(commit.date)).font(.caption2).foregroundStyle(.secondary)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                                        .background(selectedHistory == commit.id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).disabled(model.gitWorking)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("コミット履歴").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    if status?.history.isEmpty == true {
+                        Text("最初のコミットを作成すると、ここに履歴が表示されます。")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 1) {
+                                ForEach(status?.history ?? []) { commit in
+                                    Button {
+                                        selectedHistory = commit.id
+                                        model.performGitAction { try await model.loadGitDiff(commit: commit.id) }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(verbatim: commit.message).font(.system(size: 13, weight: .medium)).lineLimit(3)
+                                            Text("\(commit.shortId) · \(commit.author)").font(.caption).foregroundStyle(.secondary)
+                                            Text(formattedDate(commit.date)).font(.system(size: 11)).foregroundStyle(.secondary)
+                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 9)
+                                            .background(selectedHistory == commit.id ? Color.accentColor.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                            .contentShape(Rectangle())
+                                    }.buttonStyle(.plain).disabled(model.gitWorking)
+                                }
                             }
-                        }
-                    }.frame(maxHeight: .infinity)
-                }
-                Divider()
-                Text("過去の原稿から作業を始める").font(.callout.weight(.medium))
-                Text("履歴を選び、新しいブランチを作成します。現在のブランチと履歴は残ります。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                TextField("codex/revision", text: $model.gitBranchName).textFieldStyle(.roundedBorder).disabled(locked)
-                branchExplanation
-                Button("この履歴からブランチを作成") {
-                    guard let commit = selectedHistory else { return }
-                    model.performGitAction { try await model.createGitBranch(name: model.gitBranchName, from: commit) }
-                }.disabled(branchBlocked || selectedHistory == nil || model.gitBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("git.branch.fromHistory")
-            }.padding(16).frame(minWidth: 330, idealWidth: 365, maxWidth: 420)
-            differencePane.frame(minWidth: 400)
+                        }.frame(height: listHeight)
+                            .background(contentColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    Divider()
+                    Text("過去の原稿から作業を始める").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("履歴を選び、新しいブランチを作成します。現在のブランチと履歴は残ります。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    TextField("codex/revision", text: $model.gitBranchName).textFieldStyle(.roundedBorder).disabled(locked)
+                        .accessibilityLabel("過去の履歴から作るブランチ名")
+                    branchExplanation
+                    Button("この履歴からブランチを作成") {
+                        guard let commit = selectedHistory else { return }
+                        model.performGitAction { try await model.createGitBranch(name: model.gitBranchName, from: commit) }
+                    }.disabled(branchBlocked || selectedHistory == nil || model.gitBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("git.branch.fromHistory")
+                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minWidth: 270, idealWidth: 320, maxWidth: 370)
+            .background(sidebarColor)
+            differencePane.frame(minWidth: 300)
         }
     }
 
     private var branchesPane: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("ローカルブランチ").font(.headline)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("ローカルブランチ").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 List(selection: $selectedBranch) {
                     ForEach(status?.branches ?? [], id: \.self) { branch in
                         HStack {
                             Label(branch, systemImage: "arrow.triangle.branch").lineLimit(2)
                             Spacer()
-                            if branch == status?.branch { Text("現在").font(.caption).foregroundStyle(.secondary) }
-                        }.tag(branch).padding(.vertical, 5)
+                            if branch == status?.branch { Text("現在").font(.system(size: 11)).foregroundStyle(.secondary) }
+                        }.tag(branch).padding(.vertical, 3)
                     }
                 }.listStyle(.inset).disabled(locked)
+                    .accessibilityLabel("ローカルブランチ")
                 Button("選択したブランチに切り替え") {
                     model.performGitAction { try await model.switchGitBranch(to: selectedBranch) }
                 }.disabled(branchBlocked || selectedBranch.isEmpty || selectedBranch == status?.branch)
                     .accessibilityIdentifier("git.branch.switch")
-            }.padding(16).frame(minWidth: 330, idealWidth: 365, maxWidth: 420)
-            VStack(alignment: .leading, spacing: 18) {
-                Label("新しい作業ブランチ", systemImage: "arrow.triangle.branch").font(.title3.weight(.semibold))
-                Text("現在のコミットからブランチを作成し、そのブランチに切り替えます。変更を記録してから、別の作業を始められます。")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                TextField("codex/revision", text: $model.gitBranchName)
-                    .textFieldStyle(.roundedBorder).disabled(locked).accessibilityIdentifier("git.branch.name")
-                Button("ブランチを作成して切り替え") {
-                    model.performGitAction { try await model.createGitBranch(name: model.gitBranchName) }
-                }.buttonStyle(.borderedProminent)
-                    .disabled(branchBlocked || model.gitBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("git.branch.create")
-                branchExplanation
-                Divider()
-                Text("切り替え後は、そのブランチの原稿からPDFを再生成します。既存コメントは残ります。ページの位置は最新のPDFで選び直してください。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-            }.padding(28).frame(minWidth: 400, maxWidth: .infinity, alignment: .leading)
+            }.padding(14).frame(minWidth: 270, idealWidth: 320, maxWidth: 370)
+                .background(sidebarColor)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("新しい作業ブランチ", systemImage: "arrow.triangle.branch").font(.system(size: 13, weight: .semibold))
+                    Text("現在のコミットからブランチを作成し、そのブランチに切り替えます。変更を記録してから、別の作業を始められます。")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    TextField("codex/revision", text: $model.gitBranchName)
+                        .textFieldStyle(.roundedBorder).disabled(locked)
+                        .accessibilityLabel("新しい作業ブランチ名").accessibilityIdentifier("git.branch.name")
+                    Button("ブランチを作成して切り替え") {
+                        model.performGitAction { try await model.createGitBranch(name: model.gitBranchName) }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(branchBlocked || model.gitBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("git.branch.create")
+                    branchExplanation
+                    Divider()
+                    Text("切り替え後は、そのブランチの原稿からPDFを再生成します。既存コメントは残ります。ページの位置は最新のPDFで選び直してください。")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minWidth: 300).background(contentColor)
         }
     }
 
@@ -390,36 +433,39 @@ struct GitReviewSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(model.gitDiffTitle.isEmpty ? "差分プレビュー" : model.gitDiffTitle)
-                    .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if model.gitDiffLoading { ProgressView().controlSize(.small) }
-            }.padding(14)
+            }.padding(12)
             Divider()
             if let difference = model.gitDiff {
                 if difference.binary || difference.truncated {
                     Text(difference.binary ? "画像などのバイナリファイルの変更を含みます。" : "差分が大きいため、一部を表示しています。")
-                        .font(.caption).foregroundStyle(.secondary).padding(12)
+                        .font(.system(size: 11)).foregroundStyle(.secondary).padding(12)
+                        .fixedSize(horizontal: false, vertical: true)
                     Divider()
                 }
                 GeometryReader { viewport in
                     ScrollView([.horizontal, .vertical]) {
                         Text(verbatim: difference.text.isEmpty ? "表示できるテキスト差分はありません。" : difference.text)
                             .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                            .lineSpacing(2)
                             .fixedSize(horizontal: true, vertical: true)
                             .padding(14)
                             .frame(minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading)
                     }
-                    .background(Color(nsColor: .textBackgroundColor))
+                    .background(contentColor)
                     .accessibilityIdentifier("git.diff")
                 }
             } else {
                 VStack(spacing: 10) {
-                    Image(systemName: "doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(.tertiary)
+                    Image(systemName: "doc.text.magnifyingglass").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text(tab == .history ? "コミットを選ぶと変更内容を表示します" : "ファイル名を選ぶと変更内容を表示します")
-                        .font(.callout).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
+        }.background(contentColor)
     }
 
     private var footer: some View {
@@ -427,18 +473,18 @@ struct GitReviewSheet: View {
             if model.gitWorking || model.gitLoading || model.state?.job?.status == "running" {
                 ProgressView().controlSize(.small)
                 Text(model.gitWorking ? "Git操作を実行しています…" : model.gitLoading ? "状態を確認しています…" : "PDFを更新しています…")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             } else {
                 Text("原稿を修正 → PDFを確認 → ファイルを選んでコミット")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             Button { CollaborationGuideWindow.show() } label: {
                 Label("共同編集の使い方", systemImage: "questionmark.circle")
-            }.accessibilityIdentifier("git.collaborationGuide")
+            }.buttonStyle(.borderless).accessibilityIdentifier("git.collaborationGuide")
             Button("閉じる") { model.closeGitPanel() }.keyboardShortcut(.cancelAction)
                 .disabled(model.gitWorking).accessibilityIdentifier("git.close")
-        }.padding(16)
+        }.padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     private func formattedDate(_ value: String) -> String {

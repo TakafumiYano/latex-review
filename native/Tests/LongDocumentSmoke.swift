@@ -170,17 +170,6 @@ final class LongDocumentSmokeRunner {
                                              pressure: type == .leftMouseUp ? 0 : 1) else { throw ReviewFailure(message: "マウスイベントを生成できません。") }
         return result
     }
-    private func mode(region: Bool) async throws {
-        try await settleLayout("before mode change")
-        guard let picker = descendants(NSSegmentedControl.self, in: window.contentView).first(where: { $0.segmentCount == 2 }) else { throw ReviewFailure(message: "選択モードの切替コントロールがありません。") }
-        let index = (0..<picker.segmentCount).first(where: { picker.label(forSegment: $0)?.contains(region ? "範囲" : "文字") == true }) ?? (region ? 1 : 0)
-        picker.selectedSegment = index; picker.setSelected(true, forSegment: index)
-        _ = picker.sendAction(picker.action, to: picker.target)
-        try await settleLayout(region ? "region mode" : "text mode")
-        try await waitUntil("選択モードの反映", timeout: 10) {
-            descendants(PDFRegionOverlay.self, in: window.contentView).first?.isEnabled == region
-        }
-    }
     private func navigate(_ pageNumber: Int, capture: Bool) async throws -> [String: Any] {
         let view = try pdfView()
         guard let document = view.document, let page = document.page(at: pageNumber - 1) else { throw ReviewFailure(message: "移動先のページがありません。") }
@@ -197,7 +186,6 @@ final class LongDocumentSmokeRunner {
                 "screenshot": capture ? filename : ""]
     }
     private func selectText(_ quote: String, pageNumber: Int, reportKey: String) async throws {
-        try await mode(region: false)
         let view = try pdfView()
         guard let document = view.document, let page = document.page(at: pageNumber - 1) else { throw ReviewFailure(message: "\(pageNumber)ページがありません。") }
         var selection = document.findString(quote, withOptions: []).first(where: { $0.pages.contains(where: { $0 === page }) })
@@ -217,34 +205,39 @@ final class LongDocumentSmokeRunner {
             }
         }
         guard let selection else { throw ReviewFailure(message: "\(pageNumber)ページの対象文をPDFKitで選択できません。") }
-        view.go(to: selection); view.setCurrentSelection(selection, animate: false)
-        try await settleLayout("text selection on page \(pageNumber)")
-        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-        NSApp.postEvent(try event(.leftMouseUp, point: point, number: 1), atStart: false)
-        for _ in 0..<5 { if model.draftAnchor?.kind == "text" { break }; try await Task.sleep(nanoseconds: 1_000_000_000) }
-        if model.draftAnchor?.kind == "text" {
-            report[reportKey] = ["nativeGestureVerified": true, "path": "PDFKit selection + posted native mouse-up", "searchMethod": searchMethod]
-        } else {
-            let bounds = page.bounds(for: .mediaBox)
-            let rects = selection.selectionsByLine().compactMap { PDFReviewGeometry.normalizedRect($0.bounds(for: page), pageBounds: bounds) }
-            try require(!rects.isEmpty, "選択文の座標を取得できません。")
-            model.beginDraft(anchor: ReviewAnchor(kind: "text", page: pageNumber, rects: rects, quote: selection.string ?? quote,
-                                                 buildId: model.state?.project?.pdfBuildId, pageWidth: Double(bounds.width), pageHeight: Double(bounds.height), rotation: page.rotation))
-            report[reportKey] = ["nativeGestureVerified": false, "path": "PDFKit geometry + model.beginDraft fallback", "searchMethod": searchMethod]
-        }
-        try await waitUntil("本文コメント対象の作成", timeout: 20) { model.draftAnchor?.kind == "text" }
+        // PDFKit locates the prose, but the user-facing interaction is the same
+        // rectangular drag used for figures. Do not invoke text-selection mode.
+        let rect = selection.bounds(for: page).insetBy(dx: -1, dy: -1).intersection(page.bounds(for: .mediaBox))
+        try await selectRegion(pageNumber: pageNumber, rect: rect, reportKey: reportKey)
+        var details = report[reportKey] as? [String: Any] ?? [:]
+        details["searchMethod"] = searchMethod
+        details["kind"] = model.draftAnchor?.kind ?? ""
+        details["quote"] = model.draftAnchor?.quote ?? ""
+        report[reportKey] = details
+        try require(model.draftAnchor?.kind == "region" && model.draftImageData?.hasPrefix("data:image/png;base64,") == true,
+                    "本文の範囲選択に領域とPNGがありません。")
         try require(model.draftAnchor?.page == pageNumber && compact(model.draftAnchor?.quote ?? "").contains(compact(quote)), "本文の選択ページまたは引用が違います。")
     }
     private func selectRegion() async throws {
-        model.closeDraft()
-        try await settleLayout("previous draft closed")
-        try await mode(region: true)
-        let view = try pdfView()
-        guard let document = view.document, let page = document.page(at: manifest.region.page - 1),
-              let overlay = descendants(PDFRegionOverlay.self, in: window.contentView).first else { throw ReviewFailure(message: "画像範囲の選択ビューがありません。") }
         let values = manifest.region.rect
-        let rect = NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
-        try require(page.bounds(for: .mediaBox).contains(rect), "画像の範囲が指定ページからはみ出しています。")
+        try await selectRegion(pageNumber: manifest.region.page,
+                               rect: NSRect(x: values[0], y: values[1], width: values[2], height: values[3]),
+                               reportKey: "regionSelection")
+    }
+    private func selectRegion(pageNumber: Int, rect: NSRect, reportKey: String) async throws {
+        // Keep the comment identity and instruction when retrying a reanchor.
+        let reanchoring = model.reanchoringComment
+        func resetDraft() {
+            if let reanchoring { model.reanchor(reanchoring) }
+            else { model.closeDraft() }
+        }
+        resetDraft()
+        try await settleLayout("before region selection")
+        let view = try pdfView()
+        guard let document = view.document, let page = document.page(at: pageNumber - 1),
+              let overlay = descendants(PDFRegionOverlay.self, in: window.contentView).first else { throw ReviewFailure(message: "範囲選択ビューがありません。") }
+        try await waitUntil("範囲選択の有効化", timeout: 10) { overlay.isEnabled }
+        try require(page.bounds(for: .mediaBox).contains(rect), "選択範囲が指定ページからはみ出しています。")
         // PDFKit may align the requested rect to the viewport edge with a fractional
         // point of overshoot. Scroll a padded rect so both drag endpoints stay inside.
         let scrollRect = rect.insetBy(dx: -10, dy: -12).intersection(page.bounds(for: .mediaBox))
@@ -291,7 +284,7 @@ final class LongDocumentSmokeRunner {
         var nativePath: String?
         for attempt in 0..<2 {
             if attempt > 0 {
-                model.closeDraft()
+                resetDraft()
                 try await settleLayout("before region native drag retry")
                 view.go(to: scrollRect, on: page)
                 try await settleLayout("region retry scrolled into view")
@@ -314,38 +307,48 @@ final class LongDocumentSmokeRunner {
             let created = model.draftAnchor?.kind == "region" && model.draftImageData != nil
             details["createdRegionDraft"] = created
             attempts.append(details)
-            if created { nativePath = attempt == 0 ? "production mode picker + posted native down/drag/up" : "production mode picker + NSApplication.sendEvent down/drag/up"; break }
+            if created { nativePath = attempt == 0 ? "always-on region overlay + posted native down/drag/up" : "always-on region overlay + NSApplication.sendEvent down/drag/up"; break }
         }
-        report["regionGestureAttempts"] = attempts
+        report[reportKey.replacingOccurrences(of: "Selection", with: "GestureAttempts")] = attempts
         if model.draftAnchor?.kind == "region", model.draftImageData != nil {
-            report["regionSelection"] = ["nativeGestureVerified": true, "path": nativePath ?? "native AppKit event dispatch"]
+            report[reportKey] = ["nativeGestureVerified": true, "path": nativePath ?? "native AppKit event dispatch"]
         } else {
-            model.closeDraft()
+            resetDraft()
             try await settleLayout("before direct region handler fallback")
             let locations = points()
             overlay.mouseDown(with: try event(.leftMouseDown, point: locations.start, number: 30))
             overlay.mouseDragged(with: try event(.leftMouseDragged, point: locations.end, number: 31))
             overlay.mouseUp(with: try event(.leftMouseUp, point: locations.end, number: 32))
             if model.draftAnchor?.kind == "region", model.draftImageData != nil {
-                report["regionSelection"] = ["nativeGestureVerified": false, "path": "production PDFRegionOverlay mouse handlers called directly"]
+                report[reportKey] = ["nativeGestureVerified": false, "path": "production PDFRegionOverlay mouse handlers called directly"]
             } else {
                 let bounds = page.bounds(for: .mediaBox)
                 guard let normalized = PDFReviewGeometry.normalizedRect(rect, pageBounds: bounds), let image = PDFReviewGeometry.pngDataURL(page: page, rect: rect) else { throw ReviewFailure(message: "領域画像を生成できません。") }
-                model.beginDraft(anchor: ReviewAnchor(kind: "region", page: manifest.region.page, rects: [normalized], buildId: model.state?.project?.pdfBuildId,
+                model.beginDraft(anchor: ReviewAnchor(kind: "region", page: pageNumber, rects: [normalized],
+                                                     quote: String((page.selection(for: rect)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(20_000)), buildId: model.state?.project?.pdfBuildId,
                                                      pageWidth: Double(bounds.width), pageHeight: Double(bounds.height), rotation: page.rotation), imageData: image)
-                report["regionSelection"] = ["nativeGestureVerified": false, "path": "PDFReviewGeometry + model.beginDraft fallback"]
+                report[reportKey] = ["nativeGestureVerified": false, "path": "PDFReviewGeometry + model.beginDraft fallback"]
             }
         }
         try await waitUntil("画像コメント対象の作成", timeout: 20) { model.draftAnchor?.kind == "region" && model.draftImageData != nil }
-        try require(model.draftAnchor?.page == manifest.region.page, "画像コメントのページが違います。")
+        try require(model.draftAnchor?.page == pageNumber, "画像コメントのページが違います。")
         guard let normalized = model.draftAnchor?.rects.first, let imageURL = model.draftImageData,
               let png = Data(base64Encoded: String(imageURL.dropFirst("data:image/png;base64,".count))) else { throw ReviewFailure(message: "領域コメントのPNGを取得できません。") }
         let restored = PDFReviewGeometry.pageRect(from: normalized, pageBounds: page.bounds(for: .mediaBox))
         let error = max(abs(restored.minX - rect.minX), abs(restored.minY - rect.minY), abs(restored.width - rect.width), abs(restored.height - rect.height))
         try require(error < 2, "画像コメントの座標がずれています。")
-        try png.write(to: output.appendingPathComponent("selected-region.png"))
-        report["regionCoordinateErrorPoints"] = Double(error)
-        report["regionPNGBytes"] = png.count
+        try require(NSBitmapImageRep(data: png) != nil, "選択範囲のPNGが不正です。")
+        let pngName = reportKey == "regionSelection" ? "selected-region.png" : "selected-\(reportKey).png"
+        try png.write(to: output.appendingPathComponent(pngName))
+        var details = report[reportKey] as? [String: Any] ?? [:]
+        details["coordinateErrorPoints"] = Double(error)
+        details["pngBytes"] = png.count
+        details["png"] = pngName
+        report[reportKey] = details
+        if reportKey == "regionSelection" {
+            report["regionCoordinateErrorPoints"] = Double(error)
+            report["regionPNGBytes"] = png.count
+        }
     }
     private func saveComment(_ instruction: String) async throws -> ReviewComment {
         let previous = Set(model.state?.comments.map(\.id) ?? [])
@@ -418,6 +421,7 @@ final class LongDocumentSmokeRunner {
         try await selectText(manifest.text.quote, pageNumber: manifest.text.page, reportKey: "textSelection")
         let textInstruction = "\(manifest.text.page)ページの本文「\(manifest.text.quote)」を「\(manifest.text.replacement)」へ正確に置き換えてください。対象原稿は\(manifest.text.sourceFile)です。この一文以外の本文と図表は変更しないでください。"
         let textComment = try await saveComment(textInstruction)
+        try require(textComment.anchor.kind == "region" && textComment.hasImage == true, "本文コメントに領域とPNGが保存されていません。")
         try require(textComment.source?.file == manifest.text.sourceFile, "本文コメントが異なる原稿に対応しています。")
         report["textComment"] = ["id": textComment.id, "page": textComment.anchor.page ?? 0, "source": textComment.source?.file ?? "", "method": textComment.source?.method ?? ""]
         try await selectRegion()
@@ -468,11 +472,13 @@ final class LongDocumentSmokeRunner {
         report["bothOldAnchorsStale"] = true
         model.reanchor(oldText)
         try await selectText(manifest.text.replacement, pageNumber: manifest.text.page, reportKey: "reanchorSelection")
+        try require(model.editingCommentID == oldText.id && model.draftText == oldText.text, "位置の選び直しでコメントIDまたは指示が変わりました。")
         model.saveComment()
         try await waitUntil("新しい本文位置への再対応", timeout: 30) {
             model.state?.comments.contains(where: { $0.id == textComment.id && $0.anchor.buildId == model.state?.project?.pdfBuildId && !model.isStale($0) }) == true && !model.busy
         }
         let reanchored = model.state?.comments.first(where: { $0.id == textComment.id })
+        try require(reanchored?.id == oldText.id && reanchored?.text == oldText.text && reanchored?.anchor.kind == "region" && reanchored?.hasImage == true, "位置の選び直し後のコメント内容・領域PNGが保持されていません。")
         try require(reanchored?.source?.file == manifest.text.sourceFile, "選び直したコメントの原稿対応が違います。")
         report["textCommentReanchored"] = true
         report["reanchorTriggeredCodex"] = false
@@ -498,6 +504,20 @@ final class LongDocumentSmokeRunner {
         try await waitUntil("PDFKitビュー", timeout: 20) { descendants(PDFView.self, in: window.contentView).contains(where: { $0.document === document }) }
         report["initialPages"] = document.pageCount
         report["initialBuildId"] = model.state?.project?.pdfBuildId ?? ""
+        let pageText = compact(document.page(at: manifest.text.page - 1)?.string ?? "")
+        let quote = pageText.contains(compact(manifest.text.quote)) ? manifest.text.quote : manifest.text.replacement
+        try await selectText(quote, pageNumber: manifest.text.page, reportKey: "textSelection")
+        try screenshot("text-region-native-gesture.png")
+        // A legacy text anchor must migrate to the unified region interaction
+        // without changing its identity or instruction. This draft is not saved.
+        let oldText = ReviewComment(id: "gesture-legacy-text", text: "この本文の説明を確認してください。",
+                                    anchor: ReviewAnchor(kind: "text", page: manifest.text.page, quote: quote, buildId: "previous-build"),
+                                    source: nil, status: "review", result: nil, createdAt: nil, stale: true, hasImage: false)
+        model.reanchor(oldText)
+        try await selectText(quote, pageNumber: manifest.text.page, reportKey: "reanchorSelection")
+        try require(model.editingCommentID == oldText.id && model.draftText == oldText.text,
+                    "旧コメントの位置選び直しでIDまたは指示が変わりました。")
+        report["legacyTextReanchorPreservesIDAndInstruction"] = true
         try await selectRegion()
         try await settleLayout("gesture-only region draft displayed")
         try screenshot("region-native-gesture.png")
@@ -512,8 +532,11 @@ final class LongDocumentSmokeRunner {
         report["originalPNGCount"] = originalPNGs.count
         report["commentsSaved"] = 0
         report["buildsInvoked"] = 0
-        let regionReport = report["regionSelection"] as? [String: Any]
-        try require(regionReport?["nativeGestureVerified"] as? Bool == true, "ネイティブイベント経路では画像範囲を選択できませんでした。")
+        for key in ["textSelection", "reanchorSelection", "regionSelection"] {
+            let selectionReport = report[key] as? [String: Any]
+            try require(selectionReport?["nativeGestureVerified"] as? Bool == true,
+                        "ネイティブイベント経路では\(key)の範囲を選択できませんでした。")
+        }
         model.closeDraft()
     }
 

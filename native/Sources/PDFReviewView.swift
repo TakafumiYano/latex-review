@@ -305,8 +305,13 @@ struct PDFReviewView: NSViewRepresentable {
                 return
             }
             let bounds = page.bounds(for: .mediaBox)
+            let clippedRect = rect.standardized.intersection(bounds)
+            // A single region tool covers both prose and figures. Keep any
+            // extractable text for source lookup, alongside the visual crop.
+            let quote = String((page.selection(for: clippedRect)?.string ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines).prefix(20_000))
             let anchor = ReviewAnchor(kind: "region", page: index + 1,
-                                      rects: [normalized], buildId: parent.buildID,
+                                      rects: [normalized], quote: quote, buildId: parent.buildID,
                                       pageWidth: bounds.width, pageHeight: bounds.height, rotation: page.rotation)
             guard let image = PDFReviewGeometry.pngDataURL(page: page, rect: rect) else {
                 DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "unknown"])

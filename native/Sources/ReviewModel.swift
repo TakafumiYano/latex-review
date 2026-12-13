@@ -284,6 +284,8 @@ final class ReviewModel: ObservableObject {
     @Published var statusMessage = "文書処理サービスを起動しています…"
     @Published var errorMessage: String?
     @Published var busy = false
+    @Published var showingPageNavigator = false
+    @Published var showingCommentInspector = true
     @Published var showingSource = false
     @Published var sourceText = ""
     @Published var sourceTitle = ""
@@ -861,6 +863,7 @@ final class ReviewModel: ObservableObject {
 
     func beginDraft(anchor: ReviewAnchor, imageData: String? = nil) {
         guard !busy, state?.project != nil else { return }
+        showingCommentInspector = true
         recordAction(anchor.kind == "document" ? "comment.document" : "comment.add")
         if anchor.kind != "document", state?.project?.pdfStale == true { errorMessage = "先にPDFを更新してから対象を選んでください。"; return }
         if draftAnchor != nil, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reanchoringComment == nil {
@@ -885,11 +888,13 @@ final class ReviewModel: ObservableObject {
 
     func edit(_ comment: ReviewComment) {
         guard !busy else { return }
+        showingCommentInspector = true
         recordAction("comment.edit")
         closeDraft(); draftAnchor = comment.anchor; draftText = comment.text; editingCommentID = comment.id; draftSource = comment.source; draftChangedAnchor = false
     }
     func reanchor(_ comment: ReviewComment) {
         guard !busy else { return }
+        showingCommentInspector = true
         recordAction("comment.reanchor")
         closeDraft(); reanchoringComment = comment; statusMessage = "最新のPDFで、このコメントの対象を選び直してください。"
     }

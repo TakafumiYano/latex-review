@@ -82,12 +82,14 @@ test('古いコメントの位置を最新PDF上で選び直すと同じIDで保
     response = await setup.request(`/api/comments/${id}`, { anchor }, 'PATCH');
     assert.equal(response.status, 409, '旧buildIdへの選び直しを受け付けない');
     assert.equal((await persisted()).imageFile, previousImage, '拒否された更新で保存内容を変えない');
-    const currentAnchor = { ...anchor, buildId: state.project.pdfBuildId, rects: [{ x: 0.1, y: 0.3, width: 0.4, height: 0.04 }] };
+    const currentAnchor = { ...anchor, kind: 'region', buildId: state.project.pdfBuildId, rects: [{ x: 0.1, y: 0.3, width: 0.4, height: 0.04 }] };
     response = await setup.request(`/api/comments/${id}`, { anchor: currentAnchor, imageData: pixel }, 'PATCH');
     assert.equal(response.status, 200);
     const updated = response.data.comments[0];
     assert.equal(updated.id, id);
     assert.equal(updated.text, '説明を詳しく');
+    assert.equal(updated.anchor.kind, 'region', '以前の本文コメントを範囲指定へ移行できる');
+    assert.equal(updated.anchor.quote, anchor.quote, '範囲内の引用を原稿照合と再表示に保持する');
     assert.equal(updated.status, 'open');
     assert.equal(updated.stale, false);
     assert.equal(updated.source.file, 'main.tex');

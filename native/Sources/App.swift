@@ -29,12 +29,19 @@ struct LaTeXReviewApplication: App {
     var body: some Scene {
         WindowGroup("LaTeXレビュー") {
             ReviewRootView(model: model)
-                .frame(minWidth: 1040, minHeight: 700)
+                .frame(minWidth: 960, minHeight: 640)
                 .task { await model.start() }
                 .onOpenURL { model.openProjectURL($0) }
         }
-        .defaultSize(width: 1320, height: 900)
+        .defaultSize(width: 1280, height: 800)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(after: .sidebar) {
+                Button(model.showingPageNavigator ? "ページ一覧を隠す" : "ページ一覧を表示") { model.showingPageNavigator.toggle() }
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                Button(model.showingCommentInspector ? "コメントを隠す" : "コメントを表示") { model.showingCommentInspector.toggle() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+            }
             CommandGroup(replacing: .newItem) {
                 Button("原稿を開く…") { model.openProjectPanel() }.keyboardShortcut("o").disabled(model.busy)
                 Button("サンプル原稿を開く") { model.openDemo() }.disabled(model.busy || model.state == nil)
