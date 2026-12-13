@@ -398,11 +398,30 @@ final class PDFRegionOverlay: NSView {
         startPoint = nil; startPage = nil; dragRect = nil; needsDisplay = true
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isEnabled, let hit = super.hitTest(point) else { return nil }
+        if let pdfView, let pdfSuperview = pdfView.superview {
+            // hitTest takes a point in the receiver's superview coordinates.
+            // Let PDFKit's scrollbars (including their private subviews) handle
+            // their own clicks and drags instead of starting a region selection.
+            let pdfPoint = pdfSuperview.convert(point, from: superview)
+            var underlying = pdfView.hitTest(pdfPoint)
+            while let view = underlying {
+                if view is NSScroller { return nil }
+                if view === pdfView { break }
+                underlying = view.superview
+            }
+        }
+        return hit
+    }
     override var acceptsFirstResponder: Bool { isEnabled }
 
     override func resetCursorRects() {
-        if isEnabled { addCursorRect(bounds, cursor: .crosshair) }
+        guard isEnabled else { return }
+        if let clipView = pdfView?.documentView?.enclosingScrollView?.contentView {
+            let contentRect = convert(clipView.bounds, from: clipView).intersection(bounds)
+            if !contentRect.isEmpty { addCursorRect(contentRect, cursor: .crosshair) }
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -445,7 +464,20 @@ final class PDFRegionOverlay: NSView {
         onRegion?(page, pageRect)
     }
 
-    override func scrollWheel(with event: NSEvent) { pdfView?.scrollWheel(with: event) }
+    override func scrollWheel(with event: NSEvent) {
+        // The drag rectangle is in viewport coordinates and becomes stale as
+        // soon as the page moves. A later mouseUp must not create that region.
+        cancelDrag()
+        // PDFView is only the outer container. Its internal NSScrollView owns
+        // scrolling. Forward the original event exactly once so precise deltas,
+        // horizontal movement, gesture phases and momentum remain intact.
+        // Resolve it each time because PDFKit can replace it with the document.
+        if let scrollView = pdfView?.documentView?.enclosingScrollView {
+            scrollView.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { cancelDrag() }

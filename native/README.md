@@ -4,6 +4,8 @@ SwiftUIとAppKitで画面を構成し、PDFKitでPDF表示と選択を扱いま�
 
 ## 画面の使い方
 
+0.4.3では、範囲選択のレイヤーがPDFのスクロール操作を妨げる問題を修正しました。本文や余白の上でもホイール・トラックパッドで移動でき、スクロールバーのクリック・ドラッグもPDFKitへ直接届きます。コメント入力中にPDFをスクロールしても入力欄のフォーカスは移しません。範囲を囲む途中でスクロールした場合は、その選択を取り消します。
+
 0.4.2からPDFの選択操作は範囲指定に統一しています。文章・数式・図表をそのままドラッグして囲むとコメント入力が開きます。範囲内の文字を取得できる場合は、画像とともに原稿照合に使います。既存の本文コメントの位置も、同じ範囲操作で選び直せます。
 
 0.4.0では文書名をウィンドウの中心に置き、コメントをコンパクトな一覧に整理しています。色と文字はmacOSの標準設定に従い、ライト／ダーク表示に対応します。
@@ -131,6 +133,7 @@ node --test tests/*.test.mjs
 | `native/Tests/LongDocumentSmoke.swift` | 30ページの表示・移動・リンク、別々の原稿に対応する本文/図コメント、修正と再コンパイル、PNGの保持、位置の選び直し |
 | `native/Tests/ProjectExportSmoke.swift` | PDFの自動生成、同梱ファイルの選択、保存ダイアログのキャンセル、ZIP保存、原稿とコメントの保持 |
 | `native/Tests/PDFSelectionRegression.swift` | 古いPDFの選択・ページ参照の拒否、更新直後の選択、日本語本文・画像選択、50回のPDF差し替え |
+| `native/Tests/PDFScrollingRegression.swift` | 範囲選択中の縦横スクロール、スクロールバーへの操作、精密デルタと慣性イベント、入力フォーカス、ドラッグ中の移動とPDF差し替え |
 | `native/Tests/ErrorRecoverySmoke.swift` | エラー表示を60回開閉、30ページPDFと状態更新・ZIPシートとの併用、未保存コメントの保持（AX操作は `ErrorDismissHelper.swift`） |
 | `native/Tests/BackendLifecycleRegression.swift` | 起動待ち、タイムアウト後の再起動、停止によるキャンセル、前回起動のタイマー遮断、異常終了通知 |
 | `native/Tests/BackendReconnectSmoke.swift` | 実サービスの停止と再接続、原稿・PDF・保存済みコメント・未保存コメントの保持 |

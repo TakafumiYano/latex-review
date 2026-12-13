@@ -133,6 +133,8 @@ PDFの組版位置とLaTeXの文字列は完全な一対一対応ではありま
 
 ## 開発・検証
 
+PDFスクロールの回帰検査は `bash native/Tests/run-pdf-scrolling-regression.sh` で実行できます。実ウィンドウのPDFKitと範囲選択レイヤーを使い、ホイールの到達先と表示位置の変化、スクロールバー、入力フォーカス、PDF差し替えを検査します。生成した入力イベントによる検査で、物理トラックパッドの操作試験とは区別しています。結果は `test-output/pdf-scroll/current/pdf-scrolling-report.json` に保存します。原稿・バックエンド・Codexは使用しません。
+
 ```sh
 node --test tests/*.test.mjs
 node scripts/e2e.mjs
