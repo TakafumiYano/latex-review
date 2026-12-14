@@ -21,6 +21,8 @@ enum CollaborationGuideWindow {
             backing: .buffered, defer: false
         )
         guideWindow.title = "共同編集の使い方"
+        guideWindow.appearance = NSAppearance(named: .darkAqua)
+        guideWindow.backgroundColor = NSColor(ReviewStyle.window)
         guideWindow.identifier = NSUserInterfaceItemIdentifier("collaboration.guide.window")
         guideWindow.isReleasedWhenClosed = false
         guideWindow.minSize = NSSize(width: 700, height: 550)
@@ -44,14 +46,14 @@ struct CollaborationGuideView: View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "person.2.crop.square.stack")
-                    .font(.system(size: 28)).foregroundStyle(Color.accentColor)
+                    .font(.system(size: 28)).foregroundStyle(ReviewStyle.accent)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Gitで原稿を共同編集").font(.title2.weight(.semibold))
                     Text("各自のブランチで編集し、確認した変更を main に取り込みます。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(ReviewStyle.mutedText)
                 }
                 Spacer(minLength: 0)
-            }.padding(22)
+            }.padding(22).background(ReviewStyle.toolbar)
             Divider()
             HStack(spacing: 0) {
                 navigation
@@ -60,7 +62,7 @@ struct CollaborationGuideView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(section.title).font(.title2.weight(.semibold))
-                            Text(section.subtitle).foregroundStyle(.secondary)
+                            Text(section.subtitle).foregroundStyle(ReviewStyle.mutedText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if section == .overview { overview }
@@ -92,7 +94,7 @@ struct CollaborationGuideView: View {
                 .id(section)
                 .accessibilityIdentifier("collaboration.guide.content")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(ReviewStyle.window)
             }
             Divider()
             HStack {
@@ -108,14 +110,16 @@ struct CollaborationGuideView: View {
                 Button("閉じる", action: close)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("collaboration.guide.close")
-            }.padding(16)
+            }.padding(16).background(ReviewStyle.toolbar)
         }
         .frame(minWidth: 680, minHeight: 520)
+        .background(ReviewStyle.window)
+        .reviewTheme()
     }
 
     private var navigation: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("共同編集ガイド").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text("共同編集ガイド").font(.caption.weight(.medium)).foregroundStyle(ReviewStyle.mutedText)
                 .padding(.horizontal, 11).padding(.bottom, 5)
             ForEach(CollaborationGuideSection.allCases) { item in
                 Button {
@@ -125,24 +129,25 @@ struct CollaborationGuideView: View {
                         .font(.system(size: 13, weight: section == item ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 11).padding(.vertical, 11)
-                        .background(section == item ? Color.accentColor.opacity(0.13) : Color.clear,
+                        .background(section == item ? ReviewStyle.sidebarSelection : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(section == item ? ReviewStyle.accent : Color.clear, lineWidth: 2))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(section == item ? Color.accentColor : Color.primary)
+                .foregroundStyle(section == item ? ReviewStyle.accent : ReviewStyle.text)
                 .accessibilityIdentifier("collaboration.guide.section.\(item.rawValue)")
                 .accessibilityValue(section == item ? "表示中" : "")
             }
             Spacer()
             Text("main：確認済みの原稿\n作業ブランチ：編集中の原稿")
-                .font(.caption).foregroundStyle(.secondary).lineSpacing(4)
+                .font(.caption).foregroundStyle(ReviewStyle.mutedText).lineSpacing(4)
                 .padding(.horizontal, 11)
         }
         .padding(12).padding(.vertical, 10)
         .frame(width: 174)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(ReviewStyle.sidebar)
     }
 
     private var overview: some View {
@@ -158,7 +163,7 @@ struct CollaborationGuideView: View {
                      detail: "原稿を非公開で共有。Pull Requestで相談・レビューし、変更を統合します。")
             }
             .padding(14)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .background(ReviewStyle.card, in: RoundedRectangle(cornerRadius: 10))
             guideCard(.init(title: "コミットとPushは別の操作です",
                             body: "コミットは自分のMacに変更を記録する操作です。相手に渡すにはGitHub DesktopからPushします。この版のアプリにはGitHubへの送受信・マージ機能はありません。"))
             guideCard(.init(title: "各自のコピーで作業します",
@@ -170,11 +175,11 @@ struct CollaborationGuideView: View {
 
     private func role(_ title: String, icon: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: 13) {
-            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Color.accentColor)
+            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(ReviewStyle.accent)
                 .frame(width: 24).padding(.top, 2)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).foregroundStyle(ReviewStyle.mutedText).fixedSize(horizontal: false, vertical: true)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
     }
@@ -183,8 +188,8 @@ struct CollaborationGuideView: View {
         HStack(alignment: .top, spacing: 12) {
             if let number {
                 Text(String(number)).font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.accentColor).frame(width: 27, height: 27)
-                    .background(Color.accentColor.opacity(0.10), in: Circle())
+                    .foregroundStyle(ReviewStyle.accent).frame(width: 27, height: 27)
+                    .background(ReviewStyle.selectionFill, in: Circle())
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.title).font(.headline)

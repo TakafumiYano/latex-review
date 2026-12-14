@@ -21,6 +21,8 @@ enum DiagnosticsWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "診断情報を書き出す"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(ReviewStyle.window)
         window.identifier = NSUserInterfaceItemIdentifier("diagnostics.window")
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 560)
@@ -113,9 +115,9 @@ struct DiagnosticsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("開発者に渡す診断情報").font(.title2.weight(.semibold))
             Text("操作の順序・処理結果・環境情報と、対応するクラッシュレポートをまとめます。原稿・PDF・コメント本文・認証情報は収録しません。画面録画や自動送信は行いません。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(ReviewStyle.mutedText).fixedSize(horizontal: false, vertical: true)
             if let error = model.error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(ReviewStyle.warning)
                     .accessibilityIdentifier("diagnostics.error")
             }
             if let preview = model.preview {
@@ -123,7 +125,7 @@ struct DiagnosticsView: View {
                     .accessibilityIdentifier("diagnostics.summary")
                 DiagnosticsTextView(text: model.previewText)
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.25)))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(ReviewStyle.separator))
                     .accessibilityIdentifier("diagnostics.preview")
                 Toggle("書き出す内容を確認しました", isOn: $model.reviewed)
                     .disabled(model.working)
@@ -136,6 +138,7 @@ struct DiagnosticsView: View {
             if let saved = model.savedURL {
                 HStack {
                     Label("診断ZIPを保存しました。必要な相手に共有してください。", systemImage: "checkmark.circle")
+                        .foregroundStyle(ReviewStyle.success)
                     Spacer()
                     Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
                 }.font(.callout)
@@ -143,16 +146,18 @@ struct DiagnosticsView: View {
             }
             Divider()
             HStack {
-                Text("端末内に直近7日・合計20MBまで保存").font(.caption).foregroundStyle(.secondary)
+                Text("端末内に直近7日・合計20MBまで保存").font(.caption).foregroundStyle(ReviewStyle.mutedText)
                 Spacer()
                 Button("内容を更新") { model.refresh() }.disabled(model.working)
                 if model.working { ProgressView().controlSize(.small) }
                 Button("診断ZIPを保存…") { model.save() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ReviewPrimaryButtonStyle())
                     .disabled(model.working || model.preview == nil || !model.reviewed)
                     .accessibilityIdentifier("diagnostics.save")
             }
         }.padding(22)
+            .background(ReviewStyle.window)
+            .reviewTheme()
     }
 }
 
@@ -162,12 +167,19 @@ private struct DiagnosticsTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.hasHorizontalScroller = false
+        scroll.appearance = NSAppearance(named: .darkAqua)
+        scroll.drawsBackground = true
+        scroll.backgroundColor = NSColor(ReviewStyle.card)
         let view = scroll.documentView as! NSTextView
         view.isEditable = false
         view.isSelectable = true
         view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         view.textContainerInset = NSSize(width: 12, height: 12)
         view.isAutomaticLinkDetectionEnabled = false
+        view.backgroundColor = NSColor(ReviewStyle.card)
+        view.textColor = NSColor(ReviewStyle.text)
+        view.insertionPointColor = NSColor(ReviewStyle.accent)
+        view.selectedTextAttributes = [.backgroundColor: NSColor(ReviewStyle.selectionFill), .foregroundColor: NSColor(ReviewStyle.text)]
         view.setAccessibilityLabel("書き出す診断情報の内容")
         return scroll
     }

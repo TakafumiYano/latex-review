@@ -18,11 +18,12 @@ struct CommentReviewPane: View {
                 .accessibilityIdentifier("review.comment.inspector.back")
                 Spacer(minLength: 8)
                 Text(model.reviewPositionText)
-                    .font(ReviewStyle.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption.monospacedDigit()).foregroundStyle(ReviewStyle.mutedText)
                     .accessibilityIdentifier("review.comment.inspector.position")
             }
             .font(ReviewStyle.body)
             .padding(.horizontal, 14).frame(height: 42)
+            .background(ReviewStyle.toolbar)
             Divider()
             HStack(spacing: 12) {
                 Button { model.moveCommentReview(-1) } label: {
@@ -39,6 +40,7 @@ struct CommentReviewPane: View {
             }
             .buttonStyle(.borderless).font(ReviewStyle.body)
             .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(ReviewStyle.toolbar)
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -59,13 +61,13 @@ struct CommentReviewPane: View {
             VStack(alignment: .leading, spacing: 9) {
                 if let error = model.commentReviewError {
                     Text(error)
-                        .font(ReviewStyle.caption).foregroundStyle(.orange)
+                        .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.warning)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("review.comment.inspector.error")
                 }
                 if model.reviewedComment?.status == "resolved" {
                     Label("このコメントは確認済みです", systemImage: "checkmark.circle")
-                        .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                        .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.success)
                 }
                 if model.reviewedComment?.status == "review" {
                     Button { model.confirmCommentReview() } label: {
@@ -75,18 +77,20 @@ struct CommentReviewPane: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ReviewPrimaryButtonStyle())
                     .disabled(!model.canConfirmReviewedComment)
                     .accessibilityIdentifier("review.comment.inspector.confirm")
                 } else if model.reviewedComment?.status != "resolved" {
                     Text("Codexの修正が完了すると、ここで確認済みにできます。")
-                        .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                        .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(14)
+            .background(ReviewStyle.toolbar)
         }
         .background(ReviewStyle.panel)
+        .reviewTheme()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("review.comment.inspector")
         .onAppear { revealCurrentSelection() }
@@ -105,7 +109,7 @@ struct CommentReviewPane: View {
                 textSection("元のPDFで選択した文章", text: comment.anchor.quote, identifier: "quote")
             } else if comment.anchor.kind != "document" {
                 Text("文章の引用がない範囲コメントです。コメントの指示とPDFを照らして確認してください。")
-                    .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
@@ -115,7 +119,7 @@ struct CommentReviewPane: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Codexの対応").font(ReviewStyle.heading)
                     Text(comment.status == "running" ? "Codexが修正しています。完了後に対応内容が表示されます。" : "Codexの対応内容はまだありません。")
-                        .font(ReviewStyle.body).foregroundStyle(.secondary)
+                        .font(ReviewStyle.body).foregroundStyle(ReviewStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityIdentifier("review.comment.inspector.result")
@@ -139,7 +143,7 @@ struct CommentReviewPane: View {
     private func locationContent(_ comment: ReviewComment) -> some View {
         if comment.anchor.kind == "document" {
             Text("元のコメント：文書全体")
-                .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                 .accessibilityIdentifier("review.comment.inspector.location")
         } else {
             VStack(alignment: .leading, spacing: 7) {
@@ -147,7 +151,7 @@ struct CommentReviewPane: View {
                     .font(ReviewStyle.caption.weight(.medium))
                 if model.isStale(comment) {
                     Text("現在のPDFでは位置が変わっている場合があります。元のページ番号を参考に確認してください。")
-                        .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                        .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                     Button { showReferencePage(comment) } label: {
                         Label("元のページを見る", systemImage: "doc.text.magnifyingglass")
@@ -165,7 +169,7 @@ struct CommentReviewPane: View {
                     .accessibilityIdentifier("review.comment.inspector.currentLocation")
                 }
                 if let message = referencePageNotice(comment) {
-                    Text(message).font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    Text(message).font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("review.comment.inspector.pageUnavailable")
                 }

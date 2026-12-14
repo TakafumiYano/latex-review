@@ -10,7 +10,6 @@ struct ReviewRootView: View {
     @State private var logsExpanded = false
     @State private var commentSearch = ""
     @State private var diagnosticsNotice = DiagnosticsStore.shared.previousSessionNotice
-    @Environment(\.controlActiveState) private var controlActiveState
 
     private var project: ReviewProject? { model.state?.project }
     private var comments: [ReviewComment] { model.state?.comments ?? [] }
@@ -53,7 +52,7 @@ struct ReviewRootView: View {
                         .buttonStyle(.borderless).accessibilityLabel("診断案内を閉じる")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Color.accentColor.opacity(0.07))
+                .background(ReviewStyle.selectionFill)
                 .accessibilityIdentifier("diagnostics.notice")
             }
             if let error = model.errorMessage {
@@ -76,6 +75,7 @@ struct ReviewRootView: View {
             statusBar
         }
         .frame(minWidth: 860, minHeight: 560)
+        .reviewTheme()
         .navigationTitle(projectTitle)
         .navigationSubtitle(project.map { URL(fileURLWithPath: $0.root).lastPathComponent } ?? "PDFから原稿をレビュー")
         .toolbarRole(.editor)
@@ -169,7 +169,7 @@ struct ReviewRootView: View {
             HStack(spacing: 8) {
                 Label("操作を完了できませんでした", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ReviewStyle.warning)
                 Spacer(minLength: 8)
                 Button("診断情報") { DiagnosticsWindow.show() }.controlSize(.small)
                 if model.backendRecoveryNeeded {
@@ -195,17 +195,17 @@ struct ReviewRootView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Color.orange.opacity(0.08))
-        .overlay(alignment: .bottom) { Divider() }
+        .background(ReviewStyle.warning.opacity(0.08))
+        .overlay(alignment: .bottom) { Divider().overlay(ReviewStyle.separator) }
     }
 
     private var documentPane: some View {
         VStack(spacing: 0) {
             pdfToolbar
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             if !model.pendingTextEdits.isEmpty {
                 pendingPDFBanner
-                Divider()
+                Divider().overlay(ReviewStyle.separator)
             }
             if project != nil && (!model.canReviewPDF
                 || (model.selectionMode == .text && model.textEditingNeedsPDFUpdate)) {
@@ -217,11 +217,11 @@ struct ReviewRootView: View {
                     Button("PDFを更新") { model.build() }.controlSize(.small).disabled(working)
                 }
                 .font(.callout)
-                .foregroundStyle(.orange)
+                .foregroundStyle(ReviewStyle.warning)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.07))
-                Divider()
+                .background(ReviewStyle.warning.opacity(0.07))
+                Divider().overlay(ReviewStyle.separator)
             }
             if model.pdfDocument != nil {
                 PDFReviewView(document: model.pdfDocument, comments: comments,
@@ -235,11 +235,11 @@ struct ReviewRootView: View {
             } else {
                 emptyDocument
             }
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             HStack(spacing: 10) {
                 Text(model.isReviewingComment ? "PDFをスクロールして、右のコメントや修正内容と照らし合わせてください" : model.selectionMode == .region ? (model.canReviewPDF ? (model.pendingTextEdits.isEmpty ? "文章や図表をドラッグで囲んで、コメントを追加します" : "表示中のPDFにコメントできます。文章修正の反映は「PDFを更新」で行います") : "「PDFを更新」後に範囲を選択できます") : model.textEditingNeedsPDFUpdate ? "「PDFを更新」後に文字を選択できます" : "文章を選択して原稿に保存。PDFはまとめて更新できます")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ReviewStyle.mutedText)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if model.selectionMode == .text {
@@ -277,7 +277,7 @@ struct ReviewRootView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(minHeight: 42)
-        .background(ReviewStyle.panel)
+        .background(ReviewStyle.toolbar)
     }
 
     private var sourceButton: some View {
@@ -316,6 +316,8 @@ struct ReviewRootView: View {
             .labelStyle(.titleAndIcon)
         }
         .toggleStyle(.button)
+        .tint(model.selectionMode == mode ? ReviewStyle.menuAccent : ReviewStyle.mutedText)
+        .accentColor(model.selectionMode == mode ? ReviewStyle.menuAccent : ReviewStyle.mutedText)
         .disabled(project == nil || working || model.isReviewingComment || model.showingSource || model.showingGit || model.showingProjectExport)
         .help(help)
         .accessibilityLabel(title)
@@ -330,13 +332,13 @@ struct ReviewRootView: View {
                 .disabled(navigation.pageNumber <= 1)
             Text(navigation.pageCount == 0 ? "— / —" : "\(navigation.pageNumber) / \(navigation.pageCount)")
                 .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ReviewStyle.mutedText)
                 .frame(minWidth: 55)
             Button { navigation.nextPage() } label: { Image(systemName: "chevron.right") }
                 .help("次のページ")
                 .accessibilityLabel("次のページ")
                 .disabled(navigation.pageNumber >= navigation.pageCount)
-            Divider().frame(height: 15)
+            Divider().overlay(ReviewStyle.separator).frame(height: 15)
             Button { navigation.zoomOut() } label: { Image(systemName: "minus.magnifyingglass") }
                 .help("縮小")
                 .accessibilityLabel("PDFを縮小")
@@ -361,16 +363,16 @@ struct ReviewRootView: View {
             if working {
                 ProgressView().controlSize(.large)
                 Text("PDFを準備しています…").font(.title3)
-                Text(job?.phase ?? model.statusMessage).font(.callout).foregroundStyle(.secondary)
+                Text(job?.phase ?? model.statusMessage).font(.callout).foregroundStyle(ReviewStyle.mutedText)
             } else {
-                Image(systemName: "doc.richtext").font(.system(size: 56, weight: .ultraLight)).foregroundStyle(.secondary)
+                Image(systemName: "doc.richtext").font(.system(size: 56, weight: .ultraLight)).foregroundStyle(ReviewStyle.mutedText)
                 Text("LaTeX原稿を開く").font(.title2)
                 Text("PDFの文章・数式・図表をドラッグして囲み、\n修正したい内容をコメントできます。")
                     .multilineTextAlignment(.center)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ReviewStyle.mutedText)
                 HStack {
-                    Button("フォルダを選択…") { model.openProjectPanel() }.buttonStyle(.borderedProminent)
+                    Button("フォルダを選択…") { model.openProjectPanel() }.buttonStyle(ReviewPrimaryButtonStyle())
                     Button("サンプルを開く") { model.openDemo() }
                 }
                 if project != nil { Button("現在の原稿からPDFを生成") { model.build() } }
@@ -379,7 +381,7 @@ struct ReviewRootView: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(ReviewStyle.window)
     }
 
     @ViewBuilder
@@ -397,7 +399,7 @@ struct ReviewRootView: View {
                 Text(model.pendingTextEdits.isEmpty ? "コメント" : "修正とコメント").font(ReviewStyle.heading)
                 Text("\(comments.count + model.pendingTextEdits.count)")
                     .font(ReviewStyle.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ReviewStyle.mutedText)
                 Spacer()
                 Button { model.documentComment() } label: { Image(systemName: "square.and.pencil") }
                     .help("文書全体にコメント")
@@ -407,7 +409,7 @@ struct ReviewRootView: View {
                     .disabled(project == nil || working)
             }
             .padding(.horizontal, 14).frame(height: 42)
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             HStack {
                 Button { model.startPendingReview() } label: {
                     Label("確認待ちを確認", systemImage: "eye")
@@ -417,11 +419,11 @@ struct ReviewRootView: View {
                 .accessibilityIdentifier("review.comments.pending.inspect")
                 Spacer(minLength: 8)
                 Text("\(model.pendingReviewCount)件")
-                    .font(ReviewStyle.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption.monospacedDigit()).foregroundStyle(ReviewStyle.mutedText)
             }
             .font(ReviewStyle.body)
             .padding(.horizontal, 14).padding(.vertical, 9)
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             VStack(spacing: 10) {
                 ReviewSearchField(text: $commentSearch).frame(height: 24)
                 Picker("コメントの表示", selection: $commentFilter) {
@@ -430,12 +432,16 @@ struct ReviewRootView: View {
                     Text("すべて").tag(ReviewCommentFilter.all)
                 }
                 .pickerStyle(.segmented)
+                // Native segments use light label text; the darker selection
+                // surface keeps it readable while retaining keyboard behavior.
+                .tint(ReviewStyle.sidebarSelection)
+                .accentColor(ReviewStyle.sidebarSelection)
                 .controlSize(.small)
                 .labelsHidden()
                 .accessibilityIdentifier("review.comments.filter")
             }
             .padding(12)
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             ScrollViewReader { proxy in
                 ScrollView {
                     // Keep the focused draft mounted while scrollTo moves past
@@ -457,7 +463,7 @@ struct ReviewRootView: View {
                                 }
                             )
                             .id(comment.id)
-                            Divider().padding(.horizontal, 14)
+                            Divider().overlay(ReviewStyle.separator).padding(.horizontal, 14)
                         }
                         if visibleComments.isEmpty && model.draftAnchor == nil && model.reanchoringComment == nil && model.pendingTextEdits.isEmpty {
                             emptyComments
@@ -475,21 +481,21 @@ struct ReviewRootView: View {
                     if count > 0 { withAnimation { proxy.scrollTo("pending-text", anchor: .top) } }
                 }
             }
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             dispatchPanel
         }
-        .background(ReviewStyle.panel)
+        .background(ReviewStyle.sidebar)
     }
 
     private var emptyComments: some View {
         VStack(spacing: 14) {
-            Image(systemName: commentSearch.isEmpty ? "text.bubble" : "magnifyingglass").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
+            Image(systemName: commentSearch.isEmpty ? "text.bubble" : "magnifyingglass").font(.system(size: 28, weight: .light)).foregroundStyle(ReviewStyle.mutedText)
             Text(!commentSearch.isEmpty ? "一致するコメントはありません" : commentFilter == .review ? "確認待ちのコメントはありません" : "PDFからレビューを始める")
                 .font(ReviewStyle.heading)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ReviewStyle.mutedText)
             Text(!commentSearch.isEmpty ? "検索する言葉や表示対象を変更してください。" : commentFilter == .review ? "Codexの修正が終わると、ここで確認できます。" : model.selectionMode == .text ? "修正する文章をドラッグで文字選択すると、\n文章の編集画面が開きます。\n数式はコメントで修正を依頼できます。" : "文章や図表をドラッグして囲み、\nコメントを追加できます。\n直接書き換えるときは「文章を修正」へ。")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ReviewStyle.mutedText)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -501,7 +507,7 @@ struct ReviewRootView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Label(model.pendingTextEditsAreHistorical ? "保存した修正の記録 \(model.pendingTextEdits.count)件" : "PDF未反映 \(model.pendingTextEdits.count)件", systemImage: "doc.badge.clock")
-                    .font(ReviewStyle.heading).foregroundStyle(Color.accentColor)
+                    .font(ReviewStyle.heading).foregroundStyle(ReviewStyle.accent)
                 Spacer(minLength: 8)
                 Button { model.restoreTextEdit() } label: { Image(systemName: "arrow.uturn.backward") }
                     .help("直前の文章修正を元に戻す")
@@ -516,10 +522,10 @@ struct ReviewRootView: View {
             Text(model.pendingTextEditsAreHistorical
                  ? "原稿が変更されています。一覧は以前の修正記録です。PDFを更新して現在の内容を確認してください。"
                  : job?.status == "running" ? "原稿は保存済みです。PDFを更新しています…" : "原稿を保存しました。PDFは未更新です")
-                .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(Color.accentColor.opacity(0.05))
+        .background(ReviewStyle.selectionFill)
         .accessibilityIdentifier("textEdit.pending.banner")
     }
 
@@ -531,7 +537,7 @@ struct ReviewRootView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Label(model.pendingTextEditsAreHistorical ? "以前に保存した修正" : "原稿に保存済み", systemImage: model.pendingTextEditsAreHistorical ? "clock" : "checkmark.circle")
-                            .font(ReviewStyle.caption).foregroundStyle(Color.accentColor)
+                            .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.accent)
                         Spacer(minLength: 8)
                         Button("再編集") { model.reeditPendingText(pending) }
                             .controlSize(.small).disabled(!model.canReeditPendingText)
@@ -540,17 +546,17 @@ struct ReviewRootView: View {
                                   : "現在の原稿に保存された文章を編集します。入力中のコメントは先に保存するか閉じてください")
                             .accessibilityIdentifier("textEdit.pending.reedit.\(pending.id)")
                     }
-                    Text("\(pending.file):\(pending.line)").font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    Text("\(pending.file):\(pending.line)").font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                         .lineLimit(1).truncationMode(.middle)
-                    Text(pending.original).font(ReviewStyle.body).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
-                    Image(systemName: "arrow.down").font(ReviewStyle.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(pending.original).font(ReviewStyle.body).foregroundStyle(ReviewStyle.mutedText).lineLimit(3).textSelection(.enabled)
+                    Image(systemName: "arrow.down").font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText).accessibilityHidden(true)
                     Text(pending.replacement).font(ReviewStyle.body).lineLimit(4).textSelection(.enabled)
                 }
                 .padding(10)
-                .background(Color.accentColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .background(ReviewStyle.selectionFill, in: RoundedRectangle(cornerRadius: 6))
                 .accessibilityIdentifier("textEdit.pending.\(pending.id)")
             }
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
         }
         .padding(12)
     }
@@ -564,12 +570,12 @@ struct ReviewRootView: View {
             }
             Text("最新のPDFで、対象の文章や図表をドラッグして囲んでください。元のコメントを引き継ぎます。")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ReviewStyle.mutedText)
             Text(comment.text).font(.callout).lineLimit(3)
         }
         .padding(14)
-        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor.opacity(0.25)))
+        .background(ReviewStyle.selectionFill, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ReviewStyle.accent, lineWidth: 2))
     }
 
     private var draftEditor: some View {
@@ -591,41 +597,40 @@ struct ReviewRootView: View {
                 .disabled(working || visibleEligibleIDs.isEmpty)
                 Spacer(minLength: 4)
                 Text(hiddenSelectionCount > 0 ? "\(model.selectedCommentIDs.count)件・非表示\(hiddenSelectionCount)件" : "\(model.selectedCommentIDs.count)件")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(ReviewStyle.mutedText)
             }
             Button { model.revise() } label: {
                 Label(working ? "処理中…" : "Codexで修正", systemImage: "arrow.up")
-                    .foregroundStyle(!model.canDispatchComments ? Color.secondary : controlActiveState == .inactive ? Color.primary : Color.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 2)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ReviewPrimaryButtonStyle())
             .controlSize(.large)
             .accessibilityLabel("選択したコメントをCodexへ送って修正")
             .accessibilityIdentifier("review.revise")
             .disabled(!model.canDispatchComments)
             if model.hasCommentDraft {
                 Text("入力中のコメントを保存するか閉じると、Codexへ依頼できます。")
-                    .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if !model.pendingTextEdits.isEmpty || comments.contains(where: { model.isStale($0) && model.canReviseComment($0) }) {
                 Text("保存された引用・範囲画像を使い、最新の原稿を修正します。PDFの更新や位置の選び直しは不要です。")
-                    .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(12)
-        .background(ReviewStyle.panel)
+        .background(ReviewStyle.sidebar)
     }
 
     private func jobPanel(_ job: ReviewJob) -> some View {
         VStack(spacing: 0) {
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             HStack(spacing: 10) {
                 if job.status == "running" { ProgressView().controlSize(.small) }
-                else { Image(systemName: job.status == "completed" ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(job.status == "completed" ? Color.green : Color.orange) }
+                else { Image(systemName: job.status == "completed" ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(job.status == "completed" ? ReviewStyle.success : ReviewStyle.warning) }
                 Text(jobTitle(job)).font(.callout.weight(.medium))
-                if job.status == "running" { Text(job.phase).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if job.status == "running" { Text(job.phase).font(.caption).foregroundStyle(ReviewStyle.mutedText).lineLimit(1) }
                 Spacer()
                 if job.status == "running" { Button("停止") { model.cancelJob() }.controlSize(.small) }
                 Button(logsExpanded ? "ログを閉じる" : "ログを表示") { withAnimation { logsExpanded.toggle() } }
@@ -637,11 +642,11 @@ struct ReviewRootView: View {
             if logsExpanded {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        if let error = job.error, !error.isEmpty { Text(error).foregroundStyle(.red).font(.callout) }
+                        if let error = job.error, !error.isEmpty { Text(error).foregroundStyle(ReviewStyle.danger).font(.callout) }
                         if let summary = job.summary, !summary.isEmpty { Text(reviewPlainText(summary)).font(.callout).textSelection(.enabled) }
                         Text(job.log.isEmpty ? "実行を準備しています…" : job.log.suffix(100).joined(separator: "\n"))
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ReviewStyle.mutedText)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -651,7 +656,7 @@ struct ReviewRootView: View {
                 .frame(maxHeight: 180)
             }
         }
-        .background(.bar)
+        .background(ReviewStyle.toolbar)
     }
 
     private var statusBar: some View {
@@ -675,10 +680,10 @@ struct ReviewRootView: View {
                 Button("ZIPをFinderで表示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     .buttonStyle(.link)
             }
-            if let project { Text(project.engine == "auto" ? "自動" : project.engine).foregroundStyle(.secondary) }
+            if let project { Text(project.engine == "auto" ? "自動" : project.engine).foregroundStyle(ReviewStyle.mutedText) }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(ReviewStyle.mutedText)
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(ReviewStyle.panel)
@@ -687,7 +692,7 @@ struct ReviewRootView: View {
     private var textEditStatus: some View {
         HStack(spacing: 10) {
             Image(systemName: project?.pdfStale == true ? "doc.badge.clock" : "checkmark.circle")
-                .foregroundStyle(project?.pdfStale == true ? Color.orange : Color.secondary)
+                .foregroundStyle(project?.pdfStale == true ? ReviewStyle.warning : ReviewStyle.mutedText)
             Text(project?.pdfStale == true
                  ? (job?.status == "running" ? "原稿は保存済みです。PDFを更新しています…" : "原稿を保存しました。PDFは未更新です")
                  : "文章の修正を保存し、PDFを更新しました。")
@@ -709,13 +714,13 @@ struct ReviewRootView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.sourceTitle).font(.headline)
-                    Text("LaTeXソース · 読み取り専用").font(.caption).foregroundStyle(.secondary)
+                    Text("LaTeXソース · 読み取り専用").font(.caption).foregroundStyle(ReviewStyle.mutedText)
                 }
                 Spacer()
                 Button("閉じる") { model.showingSource = false }.keyboardShortcut(.cancelAction)
             }
             .padding(20)
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             ScrollView([.horizontal, .vertical]) {
                 Text(model.sourceText)
                     .font(.system(size: 13, design: .monospaced))
@@ -723,9 +728,10 @@ struct ReviewRootView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(20)
             }
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(ReviewStyle.textSurface)
         }
         .frame(width: min(800, (NSScreen.main?.visibleFrame.width ?? 960) - 80), height: min(590, (NSScreen.main?.visibleFrame.height ?? 720) - 100))
+        .reviewTheme()
     }
 
     private func showMainSource() {
@@ -760,30 +766,30 @@ private struct ProjectExportSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: "doc.zipper")
-                    .font(.system(size: 32, weight: .light)).foregroundStyle(Color.accentColor)
+                    .font(.system(size: 32, weight: .light)).foregroundStyle(ReviewStyle.accent)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("原稿一式をZIPに書き出す").font(.title2.weight(.semibold))
                     Text("相手が編集できるように、原稿・画像・最新PDFと組版手順をまとめます。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(ReviewStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .padding(20)
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             if let preview = model.projectExport {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(ReviewStyle.success)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(preview.pdf.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                            Text("最新PDF・必ず含める").font(.caption).foregroundStyle(.secondary)
+                            Text("最新PDF・必ず含める").font(.caption).foregroundStyle(ReviewStyle.mutedText)
                         }
                         Spacer()
-                        Text(size(preview.pdf.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(size(preview.pdf.size)).font(.caption.monospacedDigit()).foregroundStyle(ReviewStyle.mutedText)
                     }
                     .padding(12)
-                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .background(ReviewStyle.mutedText.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                     HStack {
                         Text("同梱する原稿と関連ファイル").font(.headline)
                         Spacer()
@@ -816,31 +822,31 @@ private struct ProjectExportSheet: View {
                                         Text(file.path).font(.system(size: 12, design: .monospaced))
                                             .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                                         if file.required {
-                                            Text("メイン原稿・必須").font(.caption2).foregroundStyle(.secondary)
+                                            Text("メイン原稿・必須").font(.caption2).foregroundStyle(ReviewStyle.mutedText)
                                         }
                                     }
                                     Spacer(minLength: 10)
-                                    Text(size(file.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    Text(size(file.size)).font(.caption.monospacedDigit()).foregroundStyle(ReviewStyle.mutedText)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 8)
-                                Divider()
+                                Divider().overlay(ReviewStyle.separator)
                             }
                         }
                     }
                     .frame(height: 245)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.2)))
+                    .background(ReviewStyle.textSurface, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ReviewStyle.separator))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("選択した原稿 \(selectedCount)件 ＋ PDF　\(size(selectedBytes))（圧縮前）")
                             .font(.callout.monospacedDigit())
                         Text("アプリのコメント・処理ログは含みません。原稿内に記載したコメントはそのまま含まれます。")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.caption).foregroundStyle(ReviewStyle.mutedText).fixedSize(horizontal: false, vertical: true)
                     }
                     if !preview.warnings.isEmpty {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 5) {
                                 ForEach(Array(preview.warnings.enumerated()), id: \.offset) { _, warning in
-                                    Text(warning).font(.caption).foregroundStyle(.secondary)
+                                    Text(warning).font(.caption).foregroundStyle(ReviewStyle.mutedText)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -851,7 +857,7 @@ private struct ProjectExportSheet: View {
                     if let error = model.projectExportError {
                         ScrollView {
                             Label(error, systemImage: "exclamationmark.triangle")
-                                .font(.callout).foregroundStyle(.red)
+                                .font(.callout).foregroundStyle(ReviewStyle.danger)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -860,22 +866,23 @@ private struct ProjectExportSheet: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 16)
             }
-            Divider()
+            Divider().overlay(ReviewStyle.separator)
             HStack {
                 if model.busy {
                     ProgressView().controlSize(.small)
-                    Text("ZIPを作成しています…").font(.callout).foregroundStyle(.secondary)
+                    Text("ZIPを作成しています…").font(.callout).foregroundStyle(ReviewStyle.mutedText)
                 }
                 Spacer()
                 Button("キャンセル") { model.closeProjectExport() }
                     .keyboardShortcut(.cancelAction).disabled(locked)
                 Button("保存先を選ぶ…") { model.saveProjectExportPanel() }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .buttonStyle(ReviewPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
                     .disabled(locked || model.projectExport == nil)
             }
             .padding(16)
         }
         .frame(width: 650)
+        .reviewTheme()
         .interactiveDismissDisabled(locked)
     }
 }
@@ -908,10 +915,10 @@ private struct NativeDraftEditor: View {
                     .accessibilityLabel("コメントの入力を閉じる")
             }
             if let quote = model.draftAnchor?.quote, !quote.isEmpty {
-                Text(quote).font(ReviewStyle.caption).foregroundStyle(.secondary).lineLimit(3)
+                Text(quote).font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 9)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color.accentColor.opacity(0.45)).frame(width: 2) }
+                    .overlay(alignment: .leading) { Rectangle().fill(ReviewStyle.accent.opacity(0.45)).frame(width: 2) }
             }
             if let image = draftImage {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 120)
@@ -919,7 +926,7 @@ private struct NativeDraftEditor: View {
                     .accessibilityLabel("選択したPDFの範囲")
             }
             if let notice = model.draftSourceNotice {
-                Text(notice).font(ReviewStyle.caption).foregroundStyle(.secondary)
+                Text(notice).font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     .accessibilityIdentifier("review.draft.sourceDeferred")
             } else if let source = model.draftSource, !source.file.isEmpty {
                 Button { model.showSource(source) } label: {
@@ -928,22 +935,22 @@ private struct NativeDraftEditor: View {
                 }
                 .buttonStyle(.link).font(.caption)
             }
-            Text("修正したい内容").font(ReviewStyle.caption).foregroundStyle(.secondary)
+            Text("修正したい内容").font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
             TextEditor(text: $model.draftText)
                 .font(ReviewStyle.body)
                 .scrollContentBackground(.hidden)
                 .padding(7)
                 .frame(minHeight: 120, maxHeight: 180)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
+                .background(ReviewStyle.textSurface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ReviewStyle.separator))
                 .focused($editorFocused)
                 .accessibilityLabel("修正指示")
                 .accessibilityIdentifier("review.draft.text")
             HStack {
-                Text("⌘ Returnで保存").font(.caption).foregroundStyle(.secondary)
+                Text("⌘ Returnで保存").font(.caption).foregroundStyle(ReviewStyle.mutedText)
                 Spacer()
                 Button(model.editingCommentID == nil ? "コメントを保存" : "変更を保存") { model.saveComment() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ReviewPrimaryButtonStyle())
                     .controlSize(.small)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(working || model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -951,7 +958,7 @@ private struct NativeDraftEditor: View {
         }
         .padding(12)
         .background(ReviewStyle.textSurface, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.3)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ReviewStyle.accent.opacity(0.3)))
         .onAppear { editorFocused = true }
     }
 
@@ -970,6 +977,7 @@ private struct NativeCommentCard: View {
     let onLocate: () -> Void
     let onReanchor: () -> Void
     @State private var resultExpanded = false
+    @State private var hovered = false
 
     private var stale: Bool { model.isStale(comment) }
     private var selectable: Bool { !working && model.canReviseComment(comment) }
@@ -1014,7 +1022,7 @@ private struct NativeCommentCard: View {
                     if comment.status == "resolved" {
                         Button("未完了に戻す") { model.reopen(comment) }
                     }
-                    Divider()
+                    Divider().overlay(ReviewStyle.separator)
                     Button("コメントを削除", role: .destructive) { model.delete(comment) }
                 } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
@@ -1030,7 +1038,7 @@ private struct NativeCommentCard: View {
                         Label("確認済みにする", systemImage: "checkmark")
                     }
                     .font(ReviewStyle.caption.weight(.medium))
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ReviewPrimaryButtonStyle())
                     .controlSize(.small)
                     .fixedSize()
                     .disabled(working)
@@ -1055,7 +1063,7 @@ private struct NativeCommentCard: View {
             .accessibilityIdentifier("review.comment.inspect.\(comment.id)")
             if !comment.anchor.quote.isEmpty {
                 Text(comment.anchor.quote)
-                    .font(ReviewStyle.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText).lineLimit(2)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) { Rectangle().fill(ReviewStyle.separator).frame(width: 2) }
                     .help(comment.anchor.quote)
@@ -1066,19 +1074,19 @@ private struct NativeCommentCard: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(.borderless)
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(ReviewStyle.mutedText)
             }
             if model.sourceMappingIsDeferred(for: comment.anchor) {
                 Text(model.sourceMappingNotice(for: comment.anchor))
-                    .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                    .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
             }
             if stale && comment.status != "resolved" {
                 VStack(alignment: .leading, spacing: 5) {
                     Label("以前のPDFへのコメント", systemImage: "text.bubble")
-                        .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                        .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     if model.canReviseComment(comment) {
                         Text("保存された引用・範囲画像を使って、そのままCodexへ依頼できます。")
-                            .font(ReviewStyle.caption).foregroundStyle(.secondary)
+                            .font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
                     }
                     Button(model.canReviseComment(comment) ? "位置を選び直す（任意）" : "位置を選び直す", action: onReanchor)
                         .buttonStyle(.borderless).font(ReviewStyle.caption)
@@ -1089,7 +1097,7 @@ private struct NativeCommentCard: View {
                 }
             }
             if let reason = comment.reviseBlockedReason, !model.canReviseComment(comment), comment.status != "resolved" {
-                Text(reason).font(ReviewStyle.caption).foregroundStyle(.secondary)
+                Text(reason).font(ReviewStyle.caption).foregroundStyle(ReviewStyle.mutedText)
             }
             if let result = comment.result, !result.isEmpty {
                 DisclosureGroup("Codexの対応", isExpanded: $resultExpanded) {
@@ -1102,7 +1110,7 @@ private struct NativeCommentCard: View {
             }
             HStack {
                 Button("編集") { model.edit(comment) }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ReviewStyle.mutedText)
                 Spacer()
                 if comment.status == "resolved" {
                     Button("未完了に戻す") { model.reopen(comment) }
@@ -1111,9 +1119,10 @@ private struct NativeCommentCard: View {
             .font(ReviewStyle.caption).buttonStyle(.borderless).disabled(working)
         }
         .padding(.horizontal, 14).padding(.vertical, 13)
-        .background(selected ? Color.accentColor.opacity(0.075) : Color.clear)
+        .background(selected ? ReviewStyle.selectionFill : hovered ? ReviewStyle.cardHover : ReviewStyle.card)
+        .onHover { hovered = $0 }
         .overlay(alignment: .leading) {
-            if selected { Rectangle().fill(Color.accentColor).frame(width: 2) }
+            if selected { Rectangle().fill(ReviewStyle.accent).frame(width: 2) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("review.comment.\(comment.id)")
@@ -1130,9 +1139,11 @@ private struct NativeCommentCard: View {
     }
     private var statusColor: Color {
         switch comment.status {
-        case "failed": return .orange
-        case "review", "running": return .accentColor
-        default: return .secondary
+        case "failed": return ReviewStyle.danger
+        case "review": return ReviewStyle.warning
+        case "running": return ReviewStyle.mutedText
+        case "resolved": return ReviewStyle.success
+        default: return ReviewStyle.mutedText
         }
     }
 

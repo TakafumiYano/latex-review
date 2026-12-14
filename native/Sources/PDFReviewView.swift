@@ -191,7 +191,7 @@ struct PDFReviewView: NSViewRepresentable {
         container.pdfView.displayBox = .mediaBox
         container.pdfView.displaysPageBreaks = true
         container.pdfView.pageBreakMargins = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
-        container.pdfView.backgroundColor = .windowBackgroundColor
+        container.pdfView.backgroundColor = ReviewStyle.nsViewport
         container.pdfView.minScaleFactor = 0.2
         container.pdfView.maxScaleFactor = 5
         container.pdfView.document = document
@@ -442,8 +442,8 @@ struct PDFReviewView: NSViewRepresentable {
                 for normalized in comment.anchor.rects {
                     let rect = PDFReviewGeometry.pageRect(from: normalized, pageBounds: page.bounds(for: .mediaBox))
                     let annotation = PDFAnnotation(bounds: rect, forType: .square, withProperties: nil)
-                    annotation.color = NSColor.systemYellow.withAlphaComponent(0.35)
-                    annotation.interiorColor = NSColor.systemYellow.withAlphaComponent(0.13)
+                    annotation.color = ReviewStyle.nsAccent.withAlphaComponent(0.85)
+                    annotation.interiorColor = ReviewStyle.nsAccent.withAlphaComponent(0.10)
                     annotation.contents = comment.text
                     annotation.shouldPrint = false
                     let border = PDFBorder()
@@ -461,11 +461,12 @@ struct PDFReviewView: NSViewRepresentable {
                 for normalized in edit.anchor.rects {
                     let rect = PDFReviewGeometry.pageRect(from: normalized, pageBounds: page.bounds(for: .mediaBox))
                     let annotation = PDFAnnotation(bounds: rect, forType: .square, withProperties: nil)
-                    annotation.color = NSColor.systemBlue.withAlphaComponent(0.6)
-                    annotation.interiorColor = NSColor.systemBlue.withAlphaComponent(0.08)
+                    annotation.color = ReviewStyle.nsAccent.withAlphaComponent(0.95)
+                    annotation.interiorColor = ReviewStyle.nsAccent.withAlphaComponent(0.06)
                     annotation.contents = "原稿に保存済み・PDF未反映\n" + edit.replacement
                     annotation.shouldPrint = false
                     let border = PDFBorder(); border.lineWidth = 0.75
+                    border.style = .dashed; border.dashPattern = [3, 2]
                     annotation.border = border
                     page.addAnnotation(annotation)
                     annotations.append((page, annotation))
@@ -604,9 +605,9 @@ final class PDFRegionOverlay: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let dragRect, !dragRect.isNull else { return }
-        NSColor.controlAccentColor.withAlphaComponent(0.15).setFill()
+        ReviewStyle.nsAccent.withAlphaComponent(0.15).setFill()
         dragRect.fill()
-        NSColor.controlAccentColor.setStroke()
+        ReviewStyle.nsAccent.setStroke()
         let outline = NSBezierPath(rect: dragRect)
         outline.lineWidth = 1.5
         outline.setLineDash([5, 3], count: 2, phase: 0)

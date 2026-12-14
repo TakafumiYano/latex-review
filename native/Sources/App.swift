@@ -6,6 +6,8 @@ final class ReviewAppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = DiagnosticsStore.shared
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        for window in NSApp.windows { ReviewStyle.applyWindowAppearance(window) }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
