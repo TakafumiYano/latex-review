@@ -47,6 +47,8 @@ struct ReviewComment: Codable, Identifiable {
     var createdAt: String?
     var stale: Bool?
     var hasImage: Bool?
+    var canRevise: Bool? = nil
+    var reviseBlockedReason: String? = nil
 }
 
 struct ReviewProject: Codable {
@@ -57,6 +59,9 @@ struct ReviewProject: Codable {
     var pdfBuildId: String?
     var pdfStale: Bool
     var files: [String]
+    var textEditReady: Bool? = nil
+    var textEditRevision: String? = nil
+    var pdfReviewReady: Bool? = nil
 }
 
 struct ReviewJob: Codable {
@@ -82,6 +87,59 @@ struct ReviewState: Codable {
     var comments: [ReviewComment]
     var job: ReviewJob?
     var environment: ReviewEnvironment
+    var textEditUndo: TextEditUndo? = nil
+    var textEditPending: [TextEditPending]? = nil
+}
+
+struct TextEditPending: Codable, Identifiable {
+    var id: String
+    var file: String
+    var line: Int
+    var original: String
+    var replacement: String
+    var anchor: ReviewAnchor
+}
+
+struct TextEditUndo: Codable, Equatable {
+    var id: String
+    var file: String
+}
+
+struct TextEditPreparation: Decodable {
+    var supported: Bool
+    var id: String?
+    var file: String?
+    var line: Int?
+    var original: String?
+    var reason: String?
+}
+
+private struct TextEditContext {
+    let root: String
+    let mainFile: String
+    let engine: String
+    let buildID: String?
+    let revision: String?
+    let anchor: ReviewAnchor
+
+    func matches(_ project: ReviewProject?) -> Bool {
+        project?.root == root && project?.mainFile == mainFile && project?.engine == engine
+            && project?.pdfBuildId == buildID && project?.textEditRevision == revision && project?.textEditReady == true
+    }
+}
+
+// A source preview belongs to one draft and one source revision, even when the
+// displayed PDF remains unchanged during several direct text saves.
+struct DraftSourceRequestContext {
+    let generation: UUID
+    let connection: UUID
+    let root: String
+    let mainFile: String
+    let engine: String
+    let buildID: String?
+    let revision: String?
+    let reviewReady: Bool
+    let anchor: ReviewAnchor
 }
 
 struct ProjectExportFile: Decodable, Identifiable {
@@ -279,6 +337,7 @@ final class ReviewModel: ObservableObject {
     @Published var draftAnchor: ReviewAnchor?
     @Published var draftImageData: String?
     @Published var draftSource: SourceCandidate?
+    @Published private(set) var draftSourceDeferred = false
     @Published var editingCommentID: String?
     @Published var reanchoringComment: ReviewComment?
     @Published var statusMessage = "文書処理サービスを起動しています…"
@@ -286,6 +345,9 @@ final class ReviewModel: ObservableObject {
     @Published var busy = false
     @Published var showingPageNavigator = false
     @Published var showingCommentInspector = true
+    @Published private(set) var selectionMode: PDFReviewSelectionMode = .region {
+        didSet { if oldValue != selectionMode { pdfSelectionGeneration = UUID() } }
+    }
     @Published var showingSource = false
     @Published var sourceText = ""
     @Published var sourceTitle = ""
@@ -309,6 +371,17 @@ final class ReviewModel: ObservableObject {
     @Published var gitAuthorName = ""
     @Published var gitAuthorEmail = ""
     @Published var gitBranchName = ""
+    @Published var showingTextEdit = false
+    @Published var textEditPreparation: TextEditPreparation?
+    @Published var textEditReplacement = ""
+    @Published var textEditError: String?
+    @Published private(set) var textEditLoading = false
+    @Published private(set) var textEditSaving = false
+    @Published var textEditDiscardConfirmation = false
+    @Published private(set) var reviewingCommentID: String?
+    @Published private(set) var commentReviewIDs: [String] = []
+    @Published private(set) var commentReviewSaving = false
+    @Published private(set) var commentReviewError: String?
     @Published private(set) var backendRecoveryNeeded = false
     @Published private(set) var startingBackend = false
     private(set) var baseURL: URL?
@@ -331,6 +404,15 @@ final class ReviewModel: ObservableObject {
     private var gitRefreshTask: Task<Void, Error>?
     private var gitRefreshRoot: String?
     private var gitDiffID = UUID()
+    private var textEditContext: TextEditContext?
+    private var textEditGeneration = UUID()
+    private var textEditStateRevision = UUID()
+    private var textEditTask: Task<Void, Never>?
+    private var pdfSelectionGeneration = UUID()
+    private var commentReviewContext: CommentReviewContext?
+    private var commentReviewConnection: UUID?
+    private var commentReviewGeneration = UUID()
+    private var commentReviewStateRevision = UUID()
 
     func start() async {
         guard !starting, !started else { return }
@@ -357,7 +439,7 @@ final class ReviewModel: ObservableObject {
                 }
             }
             if let pending = pendingOpenURL { pendingOpenURL = nil; openProjectURL(pending) }
-            else if state?.project != nil, state?.project?.pdfUrl == nil { _ = try await transact("/api/build") }
+            else if state?.project != nil, state?.project?.pdfUrl == nil, pendingTextEdits.isEmpty { _ = try await transact("/api/build") }
         } catch is CancellationError {
             started = false; baseURL = nil
         } catch {
@@ -376,6 +458,7 @@ final class ReviewModel: ObservableObject {
     }
 
     func restartBackend() {
+        guard !showingTextEdit else { textEditError = "文章の修正画面を閉じてから、再接続してください。"; return }
         guard backendRecoveryNeeded, !starting, !restartingBackend else { return }
         recordAction("backend.reconnect")
         restartingBackend = true; startingBackend = true; busy = true
@@ -431,6 +514,7 @@ final class ReviewModel: ObservableObject {
                       "/api/jobs/cancel": "job.cancel", "/api/anchor": "comment.select", "/api/source": "source.open",
                       "/api/git": "git.status", "/api/git/diff": "git.diff", "/api/git/init": "git.init",
                       "/api/git/commit": "git.commit", "/api/git/branch": "git.branch_create", "/api/git/switch": "git.branch_switch",
+                      "/api/text-edits/prepare": "text_edit.prepare", "/api/text-edits/apply": "text_edit.apply", "/api/text-edits/undo": "text_edit.undo",
                       "/api/export/prepare": "export.preview", "/api/export": "export.create"]
         if route == "/api/comments" || route.hasPrefix("/api/comments/") { return method == "DELETE" ? "comment.delete" : "comment.save" }
         return routes[route]
@@ -446,32 +530,66 @@ final class ReviewModel: ObservableObject {
 
     @discardableResult
     func transact(_ endpoint: String, body: [String: Any] = [:], method: String = "POST") async throws -> ReviewState {
+        guard !showingTextEdit, !textEditSaving else {
+            throw ReviewFailure(message: "文章の修正を保存するか、修正画面を閉じてから操作してください。")
+        }
+        if endpoint == "/api/revise", isReviewingComment {
+            throw ReviewFailure(message: "コメントの確認を閉じてから、Codexへ依頼してください。")
+        }
+        if endpoint == "/api/revise", hasCommentDraft {
+            throw ReviewFailure(message: "入力中のコメントを保存するか閉じてから、Codexへ依頼してください。")
+        }
+        if !pendingTextEdits.isEmpty, ["/api/export/prepare", "/api/export", "/api/git/branch", "/api/git/switch"].contains(endpoint) {
+            throw ReviewFailure(message: "PDF未反映の文章があります。PDFを更新してから操作してください。")
+        }
         let next: ReviewState = try await request(endpoint, method: method, body: body)
         await apply(next)
         return next
     }
 
     func refresh() async throws {
-        guard !polling else { return }
+        guard !polling, !textEditSaving, !commentReviewSaving else { return }
         polling = true; defer { polling = false }
+        let revision = textEditStateRevision
+        let reviewRevision = commentReviewStateRevision
         let next: ReviewState = try await request("/api/state")
+        guard revision == textEditStateRevision, reviewRevision == commentReviewStateRevision else { return }
         await apply(next)
     }
 
     private func apply(_ next: ReviewState) async {
-        let changedProject = state?.project?.root != next.project?.root
+        let changedProject = state?.project?.root != next.project?.root || state?.project?.mainFile != next.project?.mainFile
+        let changedSource = changedProject || state?.project?.engine != next.project?.engine
+            || state?.project?.pdfBuildId != next.project?.pdfBuildId
+            || state?.project?.textEditRevision != next.project?.textEditRevision
         let finishedJob = state?.job?.status == "running" && next.job?.status != "running"
         state = next
+        reconcileCommentReview()
+        if changedSource || !canReviewPDF || !pendingTextEdits.isEmpty {
+            draftSource = nil
+            draftSourceDeferred = draftAnchor.map { sourceMappingIsDeferred(for: $0) } ?? false
+        }
+        if showingTextEdit, !textEditSaving, let context = textEditContext, !context.matches(next.project) {
+            textEditGeneration = UUID()
+            textEditLoading = false
+            textEditError = "原稿またはPDFが変更されました。入力内容を確認して画面を閉じ、最新のPDFで文章を選び直してください。"
+        }
         compiler = next.project?.engine ?? "auto"
         busy = requestInFlight || next.job?.status == "running"
-        let eligible = Set(next.comments.filter { !["resolved", "running"].contains($0.status) && !isStale($0) }.map(\.id))
-        selectedCommentIDs.formIntersection(eligible)
+        reconcileSelectedComments()
         if changedProject {
-            closeDraft(); selectedCommentIDs.removeAll()
+            selectionMode = .region
+            clearDraft(); selectedCommentIDs.removeAll()
             closeProjectExport()
             resetGit()
         }
-        if let job = next.job { statusMessage = job.phase }
+        if next.job?.status == "running" { statusMessage = next.job?.phase ?? "処理中…" }
+        else if !pendingTextEdits.isEmpty {
+            statusMessage = pendingTextEditsAreHistorical
+                ? "原稿が変更されています。以前の修正記録を保持しています"
+                : "原稿を保存しました。PDFは未更新です"
+        }
+        else if let job = next.job { statusMessage = job.phase }
         else { statusMessage = next.project == nil ? "原稿を開いてください" : "PDFで対象を選んでコメントできます" }
         await loadPDFIfNeeded()
         if finishedJob, showingGit, !gitWorking {
@@ -516,6 +634,9 @@ final class ReviewModel: ObservableObject {
     }
 
     private func run(operation: String, allowBusy: Bool = false, _ action: @escaping () async throws -> Void) {
+        guard !showingTextEdit, !textEditSaving else {
+            textEditError = "文章の修正を保存するか、修正画面を閉じてから操作してください。"; return
+        }
         guard !busy || allowBusy else { return }
         requestInFlight = true; busy = true
         Task { @MainActor in
@@ -528,7 +649,7 @@ final class ReviewModel: ObservableObject {
     }
 
     func openProjectPanel() {
-        guard !busy else { return }
+        guard !busy, !showingTextEdit else { return }
         let panel = NSOpenPanel()
         panel.title = "LaTeX原稿を開く"; panel.message = "メインの.texファイル、または原稿フォルダを選んでください。"
         panel.prompt = "原稿を開く"; panel.canChooseDirectories = true; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
@@ -538,6 +659,9 @@ final class ReviewModel: ObservableObject {
     }
 
     func openProjectURL(_ url: URL) {
+        guard !showingTextEdit, !textEditSaving else {
+            textEditError = "別の原稿を開く前に、文章の修正を保存するか修正画面を閉じてください。"; return
+        }
         if !started { pendingOpenURL = url; return }
         guard !busy else { return }
         var isDirectory: ObjCBool = false
@@ -548,7 +672,9 @@ final class ReviewModel: ObservableObject {
         if !isDirectory.boolValue { body["mainFile"] = url.lastPathComponent }
         run(operation: "project.open") {
             let opened = try await self.transact("/api/project", body: body)
-            if opened.project?.pdfUrl == nil || opened.project?.pdfStale == true { _ = try await self.transact("/api/build") }
+            if (opened.project?.pdfUrl == nil || opened.project?.pdfStale == true), (opened.textEditPending ?? []).isEmpty {
+                _ = try await self.transact("/api/build")
+            }
         }
     }
 
@@ -559,13 +685,17 @@ final class ReviewModel: ObservableObject {
         run(operation: "project.configure") { _ = try await self.transact("/api/project", body: ["root": project.root, "mainFile": project.mainFile, "engine": engine]) }
     }
     func revise() {
-        let ids = Array(selectedCommentIDs)
-        guard !ids.isEmpty else { return }
+        guard canDispatchComments else { return }
+        let ids = Array(selectedDispatchCommentIDs)
         run(operation: "codex.revise") { _ = try await self.transact("/api/revise", body: ["commentIds": ids]) }
     }
     func cancelJob() { run(operation: "job.cancel", allowBusy: true) { _ = try await self.transact("/api/jobs/cancel") } }
 
     var gitBranchBlockedReason: String? {
+        if showingTextEdit || textEditLoading || textEditSaving {
+            return "文章の修正を保存するか、修正画面を閉じてからブランチを操作してください。"
+        }
+        if !pendingTextEdits.isEmpty { return "PDF未反映の文章があります。PDFを更新してからブランチを操作してください。" }
         if draftAnchor != nil || reanchoringComment != nil || !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "入力中のコメントを保存するか閉じてから、ブランチを作成・切り替えてください。"
         }
@@ -575,7 +705,7 @@ final class ReviewModel: ObservableObject {
     }
 
     func openGitPanel() {
-        guard state?.project != nil, !showingSource, !showingProjectExport, !showingGit else { return }
+        guard state?.project != nil, !showingTextEdit, !showingSource, !showingProjectExport, !showingGit else { return }
         recordAction("git.open")
         showingGit = true
         gitError = nil
@@ -681,7 +811,7 @@ final class ReviewModel: ObservableObject {
     }
 
     private func mutateGit(_ endpoint: String, body: [String: Any]) async throws {
-        guard !busy, !gitWorking, !gitLoading, let root = state?.project?.root, root == gitProjectRoot else {
+        guard !busy, !showingTextEdit, !gitWorking, !gitLoading, let root = state?.project?.root, root == gitProjectRoot else {
             throw ReviewFailure(message: "現在の処理が完了し、Gitの状態を更新してから操作してください。")
         }
         requestInFlight = true; gitWorking = true; busy = true; gitError = nil
@@ -710,7 +840,7 @@ final class ReviewModel: ObservableObject {
     }
 
     func openProjectExport() {
-        guard !busy, state?.project != nil, !showingProjectExport, !showingSource, !showingGit else { return }
+        guard !busy, !showingTextEdit, state?.project != nil, !showingProjectExport, !showingSource, !showingGit else { return }
         Task { @MainActor in
             do { try await prepareProjectExport() }
             catch { errorMessage = error.localizedDescription }
@@ -720,7 +850,10 @@ final class ReviewModel: ObservableObject {
     // Kept separate from the save panel so native integration tests can exercise
     // exactly the same build/preview/export path without automating a file chooser.
     func prepareProjectExport() async throws {
-        guard !busy, !showingExportSavePanel, !showingSource, !showingGit, let opened = state?.project else {
+        guard pendingTextEdits.isEmpty else {
+            throw ReviewFailure(message: "PDF未反映の文章があります。PDFを更新してから原稿一式を書き出してください。")
+        }
+        guard !busy, !showingTextEdit, !showingExportSavePanel, !showingSource, !showingGit, let opened = state?.project else {
             throw ReviewFailure(message: "現在の処理が完了してから、原稿一式を書き出してください。")
         }
         requestInFlight = true; busy = true
@@ -728,6 +861,9 @@ final class ReviewModel: ObservableObject {
         projectExportError = nil
         let current: ReviewState = try await request("/api/state")
         await apply(current)
+        guard pendingTextEdits.isEmpty else {
+            throw ReviewFailure(message: "PDF未反映の文章があります。PDFを更新してから原稿一式を書き出してください。")
+        }
         guard current.project?.root == opened.root, current.project?.mainFile == opened.mainFile else {
             throw ReviewFailure(message: "開いている原稿が変わりました。もう一度書き出してください。")
         }
@@ -856,50 +992,527 @@ final class ReviewModel: ObservableObject {
     }
 
     func isStale(_ comment: ReviewComment) -> Bool {
-        comment.anchor.kind != "document" && (comment.stale == true || state?.project?.pdfStale == true || comment.anchor.buildId != state?.project?.pdfBuildId)
+        comment.anchor.kind != "document" && (comment.stale == true || !canReviewPDF || comment.anchor.buildId != state?.project?.pdfBuildId)
     }
 
-    func documentComment() { beginDraft(anchor: ReviewAnchor(kind: "document", buildId: state?.project?.pdfBuildId)) }
+    // Stale geometry prevents locating an annotation, but the server can still
+    // revise from its saved quote/image. Older backends keep their prior rules.
+    func canReviseComment(_ comment: ReviewComment) -> Bool {
+        !["resolved", "running"].contains(comment.status) && (comment.canRevise ?? !isStale(comment))
+    }
+
+    var selectedDispatchCommentIDs: Set<String> {
+        Set((state?.comments ?? []).filter { selectedCommentIDs.contains($0.id) && canReviseComment($0) }.map(\.id))
+    }
+
+    var canDispatchComments: Bool {
+        !busy && state?.job?.status != "running" && !showingTextEdit && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport && !hasCommentDraft && !isReviewingComment
+            && !selectedDispatchCommentIDs.isEmpty
+    }
+
+    func reconcileSelectedComments() {
+        selectedCommentIDs.formIntersection(Set((state?.comments ?? []).filter { canReviseComment($0) }.map(\.id)))
+    }
+
+    var isReviewingComment: Bool { reviewingCommentID != nil }
+
+    var reviewedComment: ReviewComment? {
+        guard let id = reviewingCommentID else { return nil }
+        return state?.comments.first { $0.id == id }
+    }
+
+    var reviewCount: Int { commentReviewIDs.count }
+    var pendingReviewCount: Int { state?.comments.filter { $0.status == "review" }.count ?? 0 }
+    var reviewPositionText: String {
+        guard let id = reviewingCommentID, let index = commentReviewIDs.firstIndex(of: id) else { return "" }
+        return "\(index + 1) / \(reviewCount)"
+    }
+
+    var canOpenCommentReview: Bool {
+        state?.project != nil && !busy && state?.job?.status != "running" && !commentReviewSaving
+            && !hasCommentDraft && !showingTextEdit && !textEditLoading && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport
+    }
+
+    var canMoveReviewPrevious: Bool {
+        canOpenCommentReview && reviewingCommentID != commentReviewIDs.first && reviewedComment != nil
+    }
+
+    var canMoveReviewNext: Bool {
+        canOpenCommentReview && reviewingCommentID != commentReviewIDs.last && reviewedComment != nil
+    }
+
+    var canConfirmReviewedComment: Bool {
+        canOpenCommentReview && reviewedComment?.status == "review"
+            && commentReviewContext?.matches(state?.project) == true && commentReviewConnection == connectionID
+    }
+
+    func startCommentReview(_ comment: ReviewComment) {
+        guard canOpenCommentReview, state?.comments.contains(where: { $0.id == comment.id }) == true else { return }
+        startCommentReview(ids: state?.comments.map(\.id) ?? [], selected: comment.id)
+    }
+
+    func startPendingReview() {
+        guard canOpenCommentReview else { return }
+        let ids = state?.comments.filter { $0.status == "review" }.map(\.id) ?? []
+        guard let first = ids.first else { return }
+        startCommentReview(ids: ids, selected: first)
+    }
+
+    private func startCommentReview(ids: [String], selected: String) {
+        commentReviewGeneration = UUID()
+        commentReviewContext = CommentReviewContext(state?.project)
+        commentReviewConnection = connectionID
+        commentReviewIDs = ids
+        reviewingCommentID = selected
+        commentReviewError = nil
+        showingCommentInspector = true
+        pdfSelectionGeneration = UUID()
+    }
+
+    func moveCommentReview(_ delta: Int) {
+        guard (delta == -1 && canMoveReviewPrevious) || (delta == 1 && canMoveReviewNext),
+              let id = reviewingCommentID, let index = commentReviewIDs.firstIndex(of: id) else { return }
+        reviewingCommentID = commentReviewIDs[index + delta]
+        commentReviewError = nil
+    }
+
+    func closeCommentReview() {
+        guard !commentReviewSaving else { return }
+        resetCommentReview()
+    }
+
+    private func resetCommentReview() {
+        commentReviewGeneration = UUID()
+        reviewingCommentID = nil; commentReviewIDs = []
+        commentReviewContext = nil; commentReviewConnection = nil; commentReviewError = nil
+    }
+
+    // Polling may update results or remove comments; the original order remains
+    // stable and newly arriving comments do not silently join an active queue.
+    func reconcileCommentReview() {
+        guard let id = reviewingCommentID else { return }
+        guard commentReviewContext?.matches(state?.project) == true, commentReviewConnection == connectionID else {
+            resetCommentReview(); return
+        }
+        let previousIndex = commentReviewIDs.firstIndex(of: id) ?? 0
+        let currentIDs = Set(state?.comments.map(\.id) ?? [])
+        let remaining = commentReviewIDs.filter { currentIDs.contains($0) }
+        guard !remaining.isEmpty else { resetCommentReview(); return }
+        if remaining != commentReviewIDs { commentReviewIDs = remaining }
+        if !remaining.contains(id) {
+            reviewingCommentID = remaining[min(previousIndex, remaining.count - 1)]
+            commentReviewError = nil
+        }
+    }
+
+    func confirmCommentReview() {
+        Task { @MainActor in
+            do { try await confirmReviewedAndAdvance() }
+            catch { /* The async method retains the queue and reports its own failure. */ }
+        }
+    }
+
+    func confirmReviewedAndAdvance() async throws {
+        guard canConfirmReviewedComment, let id = reviewingCommentID, let context = commentReviewContext else {
+            throw ReviewFailure(message: "Codexの修正結果が確認待ちのコメントだけを確認済みにできます。")
+        }
+        let generation = commentReviewGeneration, connection = connectionID
+        commentReviewSaving = true; commentReviewError = nil; requestInFlight = true; busy = true
+        commentReviewStateRevision = UUID()
+        defer {
+            commentReviewStateRevision = UUID()
+            commentReviewSaving = false; requestInFlight = false; busy = state?.job?.status == "running"
+        }
+        do {
+            recordAction("comment.resolve")
+            let next: ReviewState = try await request("/api/comments/\(id)", method: "PATCH", body: ["status": "resolved"])
+            guard generation == commentReviewGeneration, connection == connectionID, reviewingCommentID == id,
+                  context.matches(state?.project) else { throw CancellationError() }
+            guard context.matches(next.project) else { resetCommentReview(); throw CancellationError() }
+            guard next.comments.contains(where: { $0.id == id && $0.status == "resolved" }) else {
+                throw ReviewFailure(message: "確認済みへの変更を確認できませんでした。もう一度お試しください。")
+            }
+            await apply(next)
+            guard generation == commentReviewGeneration, connection == connectionID else { throw CancellationError() }
+            advanceConfirmedComment(id)
+        } catch {
+            if generation == commentReviewGeneration { commentReviewError = error.localizedDescription }
+            throw error
+        }
+    }
+
+    func advanceConfirmedComment(_ id: String) {
+        guard reviewingCommentID == id, reviewedComment?.status == "resolved",
+              commentReviewContext?.matches(state?.project) == true,
+              let index = commentReviewIDs.firstIndex(of: id) else { return }
+        let orderedIDs = Array(commentReviewIDs.dropFirst(index + 1)) + Array(commentReviewIDs.prefix(index))
+        let pendingIDs = Set(state?.comments.filter { $0.status == "review" }.map(\.id) ?? [])
+        if let next = orderedIDs.first(where: { pendingIDs.contains($0) }) {
+            reviewingCommentID = next
+            commentReviewError = nil
+        } else {
+            resetCommentReview()
+            statusMessage = "この一覧の確認が完了しました"
+        }
+    }
+
+    var canReviewPDF: Bool {
+        guard let project = state?.project else { return false }
+        return project.pdfReviewReady ?? !project.pdfStale
+    }
+
+    var canSelectPDFRegion: Bool {
+        selectionMode == .region && currentPDFIsLoaded && canReviewPDF
+            && !busy && state?.job?.status != "running" && !showingTextEdit && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport && !isReviewingComment
+    }
+
+    func sourceMappingIsDeferred(for anchor: ReviewAnchor) -> Bool {
+        canReviewPDF && !pendingTextEdits.isEmpty && anchor.buildId == state?.project?.pdfBuildId
+    }
+
+    var draftSourceNotice: String? {
+        guard let anchor = draftAnchor,
+              draftSourceDeferred || sourceMappingIsDeferred(for: anchor) else { return nil }
+        return sourceMappingNotice(for: anchor)
+    }
+
+    func sourceMappingNotice(for anchor: ReviewAnchor) -> String {
+        anchor.kind == "document"
+            ? "文書全体へのコメントとして保存します。Codexは保存済みの最新原稿を修正します。"
+            : "コメントと引用・範囲画像を保存します。PDFの更新や位置の選び直しをせずに、Codexへ依頼できます。"
+    }
+
+    func sourceForComment(_ comment: ReviewComment) -> SourceCandidate? {
+        guard canReviewPDF, pendingTextEdits.isEmpty, !isStale(comment) else { return nil }
+        return comment.source
+    }
+
+    var hasCommentDraft: Bool {
+        draftAnchor != nil || !draftText.isEmpty || editingCommentID != nil || reanchoringComment != nil
+    }
+
+    var textEditingNeedsPDFUpdate: Bool {
+        state?.project != nil && state?.project?.textEditReady != true
+    }
+
+    var pendingTextEdits: [TextEditPending] { state?.textEditPending ?? [] }
+
+    var pendingTextEditsAreHistorical: Bool {
+        !pendingTextEdits.isEmpty && state?.project?.textEditReady != true
+    }
+
+    var currentPDFIsLoaded: Bool {
+        guard let project = state?.project, let route = project.pdfUrl, pdfDocument != nil else { return false }
+        return loadedPDFKey == project.root + "|" + (project.pdfBuildId ?? route)
+    }
+
+    var canSelectPDFText: Bool {
+        currentPDFIsLoaded && canPrepareTextEdit
+    }
+
+    var canPrepareTextEdit: Bool {
+        selectionMode == .text && state?.project?.textEditReady == true
+            && !busy && state?.job?.status != "running" && !showingTextEdit && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport && !hasCommentDraft && !isReviewingComment
+    }
+
+    func selectPDFMode(_ mode: PDFReviewSelectionMode) {
+        guard !busy, !showingTextEdit, !textEditSaving, !isReviewingComment, !showingSource, !showingGit, !showingProjectExport,
+              state?.project != nil else { return }
+        if mode == .text, hasCommentDraft {
+            errorMessage = "入力中のコメントを保存するか、コメントの入力を閉じてから「文章を修正」に切り替えてください。"
+            return
+        }
+        selectionMode = mode
+        if mode == .text, textEditingNeedsPDFUpdate {
+            statusMessage = "文章を修正するには「PDFを更新」を押してください"
+        } else {
+            statusMessage = mode == .text ? "修正する文章をドラッグして文字選択してください"
+                : canReviewPDF ? "文章や図表を囲んでコメントできます" : "コメントするには「PDFを更新」を押してください"
+        }
+    }
+
+    func handlePDFSelection(anchor: ReviewAnchor, imageData: String? = nil) {
+        guard currentPDFIsLoaded, !busy, !showingTextEdit, !textEditSaving, !isReviewingComment,
+              anchor.buildId == state?.project?.pdfBuildId else { return }
+        switch selectionMode {
+        case .region:
+            guard canSelectPDFRegion, anchor.kind == "region" else { return }
+            beginDraft(anchor: anchor, imageData: imageData)
+        case .text:
+            guard canSelectPDFText, anchor.kind == "text" else { return }
+            openTextEdit(anchor: anchor)
+        }
+    }
+
+    func documentComment() {
+        guard !busy, !showingTextEdit, !textEditSaving, !isReviewingComment else { return }
+        selectionMode = .region
+        beginDraft(anchor: ReviewAnchor(kind: "document", buildId: state?.project?.pdfBuildId))
+    }
 
     func beginDraft(anchor: ReviewAnchor, imageData: String? = nil) {
-        guard !busy, state?.project != nil else { return }
+        guard !busy, !showingTextEdit, !textEditSaving, !isReviewingComment, !showingSource, !showingGit, !showingProjectExport,
+              selectionMode == .region, state?.project != nil else { return }
         showingCommentInspector = true
         recordAction(anchor.kind == "document" ? "comment.document" : "comment.add")
-        if anchor.kind != "document", state?.project?.pdfStale == true { errorMessage = "先にPDFを更新してから対象を選んでください。"; return }
-        if draftAnchor != nil, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reanchoringComment == nil {
+        if anchor.kind != "document", !canReviewPDF || anchor.buildId != state?.project?.pdfBuildId {
+            errorMessage = "先にPDFを更新してから対象を選んでください。"; return
+        }
+        if draftAnchor != nil, (!draftText.isEmpty || editingCommentID != nil), reanchoringComment == nil {
             statusMessage = "入力中のコメントを保存するか閉じてから、次の箇所を選んでください。"; return
         }
         if let existing = reanchoringComment { editingCommentID = existing.id; draftText = existing.text }
         else { editingCommentID = nil; draftText = "" }
         reanchoringComment = nil
         draftAnchor = anchor; draftImageData = imageData; draftSource = nil; draftChangedAnchor = true
-        let generation = UUID(); draftGeneration = generation
+        draftSourceDeferred = sourceMappingIsDeferred(for: anchor)
+        draftGeneration = UUID()
+        guard let context = draftSourceRequestContext() else { return }
         Task { @MainActor in
             do {
                 let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(anchor))
-                let source: SourceCandidate = try await request("/api/anchor", method: "POST", body: ["anchor": object])
-                if draftGeneration == generation,
-                   anchor.kind == "document" || (state?.project?.pdfBuildId == anchor.buildId && state?.project?.pdfStale == false) {
-                    draftSource = source
+                let source: SourceCandidate? = try await request("/api/anchor", method: "POST", body: ["anchor": object])
+                receiveDraftSource(source, context: context)
+            } catch {
+                if acceptsDraftSourceResponse(context) {
+                    statusMessage = sourceMappingIsDeferred(for: anchor)
+                        ? "コメントは表示中のPDFに保存できます。原稿との対応付けはPDF更新後に行います。"
+                        : "原稿の候補を特定できません。章名や対象を指示に添えてください。"
                 }
-            } catch { if draftGeneration == generation { statusMessage = "原稿の候補を特定できません。章名や対象を指示に添えてください。" } }
+            }
         }
     }
 
+    func draftSourceRequestContext() -> DraftSourceRequestContext? {
+        guard let project = state?.project, let anchor = draftAnchor else { return nil }
+        return DraftSourceRequestContext(generation: draftGeneration, connection: connectionID,
+            root: project.root, mainFile: project.mainFile, engine: project.engine,
+            buildID: project.pdfBuildId, revision: project.textEditRevision, reviewReady: canReviewPDF, anchor: anchor)
+    }
+
+    func acceptsDraftSourceResponse(_ context: DraftSourceRequestContext) -> Bool {
+        guard draftGeneration == context.generation, connectionID == context.connection,
+              draftAnchor == context.anchor, let project = state?.project,
+              project.root == context.root, project.mainFile == context.mainFile, project.engine == context.engine,
+              project.pdfBuildId == context.buildID, project.textEditRevision == context.revision,
+              canReviewPDF == context.reviewReady else { return false }
+        return context.anchor.kind == "document" || (canReviewPDF && context.anchor.buildId == project.pdfBuildId)
+    }
+
+    @discardableResult
+    func receiveDraftSource(_ source: SourceCandidate?, context: DraftSourceRequestContext) -> Bool {
+        guard acceptsDraftSourceResponse(context) else { return false }
+        draftSourceDeferred = source == nil || sourceMappingIsDeferred(for: context.anchor)
+        draftSource = draftSourceDeferred ? nil : source
+        return true
+    }
+
     func edit(_ comment: ReviewComment) {
-        guard !busy else { return }
+        guard !busy, !showingTextEdit, !isReviewingComment else { return }
+        selectionMode = .region
         showingCommentInspector = true
         recordAction("comment.edit")
-        closeDraft(); draftAnchor = comment.anchor; draftText = comment.text; editingCommentID = comment.id; draftSource = comment.source; draftChangedAnchor = false
+        closeDraft(); draftAnchor = comment.anchor; draftText = comment.text; editingCommentID = comment.id
+        draftSource = sourceForComment(comment); draftSourceDeferred = sourceMappingIsDeferred(for: comment.anchor); draftChangedAnchor = false
     }
     func reanchor(_ comment: ReviewComment) {
-        guard !busy else { return }
+        guard !busy, !showingTextEdit, !isReviewingComment else { return }
+        selectionMode = .region
         showingCommentInspector = true
         recordAction("comment.reanchor")
         closeDraft(); reanchoringComment = comment; statusMessage = "最新のPDFで、このコメントの対象を選び直してください。"
     }
     func closeDraft() {
-        draftGeneration = UUID(); draftAnchor = nil; draftText = ""; draftImageData = nil; draftSource = nil; editingCommentID = nil; reanchoringComment = nil; draftChangedAnchor = false
+        guard !showingTextEdit else { return }
+        clearDraft()
+    }
+    private func clearDraft() {
+        draftGeneration = UUID(); draftAnchor = nil; draftText = ""; draftImageData = nil; draftSource = nil; draftSourceDeferred = false; editingCommentID = nil; reanchoringComment = nil; draftChangedAnchor = false
+    }
+
+    var textEditSelectedText: String { textEditContext?.anchor.quote ?? "" }
+
+    var hasUnsavedTextEdit: Bool {
+        guard let original = textEditPreparation?.original else { return false }
+        return textEditReplacement != original
+    }
+
+    var canApplyTextEdit: Bool {
+        showingTextEdit && !textEditLoading && !textEditSaving && !busy
+            && textEditPreparation?.supported == true && textEditPreparation?.id != nil
+            && textEditContext?.matches(state?.project) == true
+            && !textEditReplacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && hasUnsavedTextEdit
+    }
+
+    var canUndoTextEdit: Bool {
+        state?.textEditUndo != nil && !busy && !showingTextEdit && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport && !isReviewingComment
+            && draftText.isEmpty && editingCommentID == nil && reanchoringComment == nil
+    }
+
+    private func openTextEdit(anchor: ReviewAnchor) {
+        guard canPrepareTextEdit else { return }
+        let generation = pdfSelectionGeneration
+        textEditTask = Task { @MainActor in
+            guard generation == pdfSelectionGeneration, canSelectPDFText else { return }
+            do { try await prepareTextEdit(anchor: anchor) }
+            catch { /* The async method only reports errors for its own generation. */ }
+        }
+    }
+
+    var canReeditPendingText: Bool {
+        currentPDFIsLoaded && state?.project?.textEditReady == true && !busy && !showingTextEdit && !textEditSaving
+            && !showingSource && !showingGit && !showingProjectExport && !hasCommentDraft && !isReviewingComment
+    }
+
+    func reeditPendingText(_ pending: TextEditPending) {
+        guard canReeditPendingText, pendingTextEdits.contains(where: { $0.id == pending.id }) else {
+            errorMessage = hasCommentDraft ? "入力中のコメントを保存するか閉じてから、文章を再編集してください。" : "原稿の状態が変わりました。PDFを更新してから文章を選び直してください。"
+            return
+        }
+        selectionMode = .text
+        let generation = pdfSelectionGeneration
+        textEditTask = Task { @MainActor in
+            guard generation == pdfSelectionGeneration, canReeditPendingText else { return }
+            do { try await preparePendingTextEdit(id: pending.id) }
+            catch { /* Preparation reports errors without losing the input. */ }
+        }
+    }
+
+    func prepareTextEdit(anchor: ReviewAnchor) async throws {
+        try await prepareTextEdit(anchor: anchor, pendingID: nil)
+    }
+
+    func preparePendingTextEdit(id: String) async throws {
+        guard let pending = pendingTextEdits.first(where: { $0.id == id }) else {
+            throw ReviewFailure(message: "保存した修正の状態が変わりました。一覧を確認して選び直してください。")
+        }
+        try await prepareTextEdit(anchor: pending.anchor, pendingID: id)
+    }
+
+    private func prepareTextEdit(anchor: ReviewAnchor, pendingID: String?) async throws {
+        guard canPrepareTextEdit, let project = state?.project,
+              pendingID != nil || (anchor.kind == "text" && anchor.buildId == project.pdfBuildId && !anchor.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
+            throw ReviewFailure(message: "「文章を修正」に切り替え、最新のPDFで修正する文章を文字選択してください。入力中のコメントは先に保存するか閉じてください。")
+        }
+        let context = TextEditContext(root: project.root, mainFile: project.mainFile, engine: project.engine,
+                                      buildID: project.pdfBuildId, revision: project.textEditRevision, anchor: anchor)
+        let generation = UUID(); textEditGeneration = generation; textEditContext = context
+        showingTextEdit = true; textEditLoading = true; textEditPreparation = nil; textEditReplacement = ""
+        textEditError = nil; textEditDiscardConfirmation = false
+        // Preparing is read-only. Keep the request local to this sheet so closing
+        // it can invalidate a slow response without locking the whole document.
+        defer { if textEditGeneration == generation { textEditLoading = false } }
+        do {
+            let body: [String: Any]
+            if let pendingID { body = ["pendingId": pendingID] }
+            else { body = ["anchor": try JSONSerialization.jsonObject(with: JSONEncoder().encode(anchor))] }
+            let prepared: TextEditPreparation = try await request("/api/text-edits/prepare", method: "POST", body: body)
+            guard showingTextEdit, textEditGeneration == generation, context.matches(state?.project),
+                  selectionMode == .text, !hasCommentDraft else { throw CancellationError() }
+            textEditPreparation = prepared
+            if prepared.supported {
+                guard prepared.id != nil, let original = prepared.original else {
+                    throw ReviewFailure(message: "編集対象を読み取れませんでした。画面を閉じて文章を選び直してください。")
+                }
+                textEditReplacement = original
+            }
+        } catch {
+            if showingTextEdit, textEditGeneration == generation { textEditError = error.localizedDescription }
+            throw error
+        }
+    }
+
+    func saveTextEdit() {
+        guard canApplyTextEdit else { return }
+        textEditTask = Task { @MainActor in
+            do { try await applyTextEdit() }
+            catch { /* The async method retains the input and reports the error. */ }
+        }
+    }
+
+    func applyTextEdit() async throws {
+        guard canApplyTextEdit, let context = textEditContext, let id = textEditPreparation?.id else {
+            throw ReviewFailure(message: "変更後の文章を入力してください。原稿やPDFが変わった場合は、対象を選び直してください。")
+        }
+        let generation = textEditGeneration
+        let replacement = textEditReplacement
+        textEditSaving = true; requestInFlight = true; busy = true; textEditError = nil
+        textEditStateRevision = UUID()
+        defer {
+            textEditSaving = false; requestInFlight = false; busy = state?.job?.status == "running"
+        }
+        do {
+            let next: ReviewState = try await request("/api/text-edits/apply", method: "POST", body: ["id": id, "replacement": replacement])
+            guard showingTextEdit, textEditGeneration == generation, context.matches(state?.project),
+                  next.project?.root == context.root, next.project?.mainFile == context.mainFile,
+                  next.project?.engine == context.engine else { throw CancellationError() }
+            await apply(next)
+            resetTextEdit()
+            if !pendingTextEdits.isEmpty { showingCommentInspector = true }
+        } catch {
+            if showingTextEdit, textEditGeneration == generation {
+                textEditError = error.localizedDescription
+            }
+            throw error
+        }
+    }
+
+    func restoreTextEdit() {
+        guard canUndoTextEdit else { return }
+        Task { @MainActor in
+            do { try await undoTextEdit() }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    func undoTextEdit() async throws {
+        guard canUndoTextEdit, let undo = state?.textEditUndo, let project = state?.project else {
+            throw ReviewFailure(message: "文章を元に戻す前に、処理の完了を待ち、入力中のコメントを保存してください。")
+        }
+        textEditSaving = true; requestInFlight = true; busy = true
+        textEditStateRevision = UUID()
+        defer { textEditSaving = false; requestInFlight = false; busy = state?.job?.status == "running" }
+        let next: ReviewState = try await request("/api/text-edits/undo", method: "POST", body: ["id": undo.id])
+        guard state?.project?.root == project.root, state?.project?.mainFile == project.mainFile,
+              state?.project?.engine == project.engine, state?.project?.textEditRevision == project.textEditRevision,
+              state?.textEditUndo?.id == undo.id,
+              next.project?.root == project.root, next.project?.mainFile == project.mainFile else { throw CancellationError() }
+        await apply(next)
+    }
+
+    func requestCloseTextEdit() {
+        guard !textEditSaving else { return }
+        if hasUnsavedTextEdit { textEditDiscardConfirmation = true }
+        else { resetTextEdit() }
+    }
+
+    func preventTerminationForTextEdit() -> Bool {
+        if textEditSaving {
+            if showingTextEdit { textEditError = "原稿を保存しています。完了してから終了してください。" }
+            else { errorMessage = "原稿を保存しています。完了してから終了してください。" }
+            return true
+        }
+        guard showingTextEdit, hasUnsavedTextEdit else { return false }
+        textEditDiscardConfirmation = true
+        textEditError = "未保存の文章があります。保存するか、変更を破棄してから終了してください。"
+        return true
+    }
+
+    func discardTextEdit() {
+        guard !textEditSaving else { return }
+        resetTextEdit()
+    }
+
+    private func resetTextEdit() {
+        textEditGeneration = UUID(); textEditTask?.cancel(); textEditTask = nil
+        showingTextEdit = false; textEditLoading = false; textEditPreparation = nil
+        textEditReplacement = ""; textEditError = nil; textEditDiscardConfirmation = false; textEditContext = nil
     }
     func saveComment() {
         guard let anchor = draftAnchor, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -920,14 +1533,17 @@ final class ReviewModel: ObservableObject {
     func reopen(_ comment: ReviewComment) { run(operation: "comment.edit") { _ = try await self.transact("/api/comments/\(comment.id)", body: ["status": "open"], method: "PATCH") } }
     func delete(_ comment: ReviewComment) { run(operation: "comment.delete") { _ = try await self.transact("/api/comments/\(comment.id)", method: "DELETE") } }
     func dismissError() { errorMessage = nil }
-    func showSource(_ comment: ReviewComment) { if let source = comment.source { showSource(file: source.file, line: source.line) } }
+    func showSource(_ comment: ReviewComment) { if let source = sourceForComment(comment) { showSource(file: source.file, line: source.line) } }
     func showSource(_ source: SourceCandidate) { showSource(file: source.file, line: source.line) }
     func showSource(file: String, line: Int = 1) {
+        guard !showingTextEdit else { return }
         struct SourceResponse: Decodable { var file: String; var content: String }
+        let root = state?.project?.root
         Task { @MainActor in
             do {
                 let encoded = file.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? file
                 let response: SourceResponse = try await request("/api/source?file=\(encoded)")
+                guard !showingTextEdit, state?.project?.root == root else { return }
                 sourceTitle = "\(response.file):\(line)"; sourceText = response.content; showingSource = true
             } catch { errorMessage = error.localizedDescription }
         }

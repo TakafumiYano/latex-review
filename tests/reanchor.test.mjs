@@ -51,17 +51,20 @@ test('メイン原稿またはコンパイラの変更は以前のPDFを未更�
     assert.equal(response.status, 200);
     assert.equal(response.data.project.pdfBuildId, mainBuild, '以前のPDFは再コンパイルまで表示できる');
     assert.equal(response.data.project.pdfStale, true, '別のmainFileに古いPDFを対応させない');
+    assert.equal(response.data.project.pdfReviewReady, false);
     state = await setup.build();
     assert.equal(state.project.mainFile, 'alternate.tex');
     assert.equal(state.project.pdfStale, false);
     response = await setup.request('/api/project', { root: setup.project, engine: 'tectonic' });
     assert.equal(response.data.project.pdfStale, true, 'autoから明示的なエンジン選択へ変えた場合も再生成を要求する');
+    assert.equal(response.data.project.pdfReviewReady, false);
     state = await setup.build();
     assert.equal(state.project.pdfStale, false);
     response = await setup.request('/api/project', { root: setup.project });
     assert.equal(response.data.project.engine, 'tectonic');
     assert.equal(response.data.project.mainFile, 'alternate.tex');
     assert.equal(response.data.project.pdfStale, false, '同じ設定で開き直す場合はPDFをそのまま利用できる');
+    assert.equal(response.data.project.pdfReviewReady, true);
   } finally { await setup.cleanup(); }
 });
 

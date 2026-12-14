@@ -7,8 +7,8 @@ enum PDFReviewSelectionMode: String, CaseIterable, Identifiable {
     case region
 
     var id: String { rawValue }
-    var title: String { self == .text ? "文字を選択" : "範囲を囲む" }
-    var symbol: String { self == .text ? "text.cursor" : "rectangle.dashed" }
+    var title: String { self == .text ? "文章を修正" : "範囲でコメント" }
+    var symbol: String { self == .text ? "pencil.line" : "rectangle.dashed" }
 }
 
 @MainActor
@@ -51,7 +51,7 @@ final class PDFReviewNavigation: ObservableObject {
     func zoomIn() { pdfView?.zoomIn(nil); refresh() }
     func zoomOut() { pdfView?.zoomOut(nil); refresh() }
     func fitPage() { pdfView?.autoScales = true; refresh() }
-    func commentOnSelection() { captureSelection?() }
+    func editSelectedText() { captureSelection?() }
 
     func go(to pageNumber: Int) {
         guard pageNumber > 0, let document = pdfView?.document, pageNumber <= document.pageCount,
@@ -75,6 +75,42 @@ final class PDFReviewNavigation: ObservableObject {
 }
 
 enum PDFReviewGeometry {
+    // Use PDFKit's actual character offsets, never the first textual occurrence
+    // on a page. Repeated words must carry the context of the selected instance.
+    static func textContext(selection: PDFSelection, page: PDFPage, quote: String) -> (before: String, after: String)? {
+        guard let text = page.string else { return nil }
+        let length = (text as NSString).length
+        let count = selection.numberOfTextRanges(on: page)
+        guard count > 0 else { return nil }
+        var ranges: [NSRange] = []
+        for index in 0..<count {
+            let range = selection.range(at: index, on: page)
+            guard range.location != NSNotFound, range.location >= 0, range.length > 0,
+                  range.location <= length, range.length <= length - range.location else { return nil }
+            ranges.append(range)
+        }
+        ranges.sort { $0.location < $1.location }
+        guard let first = ranges.first else { return nil }
+        var end = NSMaxRange(first)
+        for range in ranges.dropFirst() {
+            if range.location > end {
+                let gap = (text as NSString).substring(with: NSRange(location: end, length: range.location - end))
+                guard gap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            }
+            end = max(end, NSMaxRange(range))
+        }
+        guard let span = Range(NSRange(location: first.location, length: end - first.location), in: text) else { return nil }
+        let selected = text[span]
+        let compact: (String) -> String = { value in
+            value.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.map(String.init).joined()
+        }
+        guard compact(String(selected)) == compact(quote),
+              let start = selected.firstIndex(where: { !$0.isWhitespace }),
+              let last = selected.lastIndex(where: { !$0.isWhitespace }) else { return nil }
+        let finish = text.index(after: last)
+        return (String(text[..<start].suffix(100)), String(text[finish...].prefix(100)))
+    }
+
     // A selection or a queued drag can still refer to the previous PDF after a
     // rebuild. PDFKit returns NSNotFound (Int.max), so adding 1 would trap.
     static func pageIndex(of page: PDFPage, in document: PDFDocument) -> Int? {
@@ -127,10 +163,17 @@ enum PDFReviewGeometry {
     }
 }
 
+struct PDFPendingEditMark: Hashable {
+    var id: String
+    var anchor: ReviewAnchor
+    var replacement: String
+}
+
 @MainActor
 struct PDFReviewView: NSViewRepresentable {
     let document: PDFDocument?
     let comments: [ReviewComment]
+    var pendingEdits: [PDFPendingEditMark] = []
     let buildID: String?
     let selectionMode: PDFReviewSelectionMode
     let interactionsEnabled: Bool
@@ -158,8 +201,7 @@ struct PDFReviewView: NSViewRepresentable {
 
     func updateNSView(_ container: PDFReviewContainer, context: Context) {
         let coordinator = context.coordinator
-        coordinator.parent = self
-        container.regionOverlay.isEnabled = selectionMode == .region && interactionsEnabled
+        coordinator.updateParent(self)
         container.regionOverlay.needsDisplay = true
         if container.pdfView.document !== document {
             let fields: [String: Any] = ["build_id": buildID ?? "", "result": "started"]
@@ -196,26 +238,76 @@ struct PDFReviewView: NSViewRepresentable {
         var annotationSignature = ""
         var annotations: [(PDFPage, PDFAnnotation)] = []
         var lastSelectionSignature = ""
+        private var selectionGeneration = UUID()
+        private var textGestureGeneration: UUID?
+        private var textGestureSelection = ""
 
         init(parent: PDFReviewView) { self.parent = parent }
+
+        // A queued mouse-up must never be reinterpreted in another tool, after
+        // a modal editor closes, or after a PDF is replaced with the same text.
+        func updateParent(_ next: PDFReviewView) {
+            let invalidatesSelection = parent.selectionMode != next.selectionMode
+                || parent.interactionsEnabled != next.interactionsEnabled
+                || parent.document !== next.document || parent.buildID != next.buildID
+            parent = next
+            if invalidatesSelection {
+                selectionGeneration = UUID(); textGestureGeneration = nil
+                container?.regionOverlay.cancelDrag()
+                container?.pdfView.clearSelection()
+                lastSelectionSignature = ""
+            }
+            container?.regionOverlay.isEnabled = next.selectionMode == .region && next.interactionsEnabled
+        }
+
+        private func selectionSnapshot() -> String {
+            guard let view = container?.pdfView, let document = view.document,
+                  let selection = view.currentSelection else { return "" }
+            return (selection.string ?? "") + selection.pages.map {
+                "\(PDFReviewGeometry.pageIndex(of: $0, in: document) ?? -1)|\(selection.bounds(for: $0))"
+            }.joined()
+        }
+
+        private func isTextContentEvent(_ event: NSEvent, view: PDFView) -> Bool {
+            guard event.window === view.window,
+                  view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return false }
+            let point = view.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            var hit = view.hitTest(point)
+            while let current = hit {
+                if current is NSScroller { return false }
+                hit = current.superview
+            }
+            return view.page(for: view.convert(event.locationInWindow, from: nil), nearest: false) != nil
+        }
 
         func install(_ container: PDFReviewContainer) {
             self.container = container
             parent.navigation.pdfView = container.pdfView
             parent.navigation.captureSelection = { [weak self] in self?.captureTextSelection(force: true) }
             container.regionOverlay.pdfView = container.pdfView
+            container.regionOverlay.isEnabled = parent.selectionMode == .region && parent.interactionsEnabled
             container.regionOverlay.onRegion = { [weak self] page, rect in self?.captureRegion(page: page, rect: rect) }
             NotificationCenter.default.addObserver(self, selector: #selector(pdfChanged), name: .PDFViewPageChanged, object: container.pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(pdfChanged), name: .PDFViewScaleChanged, object: container.pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: container.pdfView)
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-                guard let self, let view = self.container?.pdfView,
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+                guard let self, let view = self.container?.pdfView else { return event }
+                if event.type == .leftMouseDown {
+                    self.textGestureGeneration = nil
+                    if self.parent.selectionMode == .text, self.parent.interactionsEnabled,
+                       self.isTextContentEvent(event, view: view) {
+                        self.textGestureGeneration = self.selectionGeneration
+                        self.textGestureSelection = self.selectionSnapshot()
+                    }
+                    return event
+                }
+                guard self.textGestureGeneration == self.selectionGeneration,
                       self.parent.selectionMode == .text, self.parent.interactionsEnabled,
-                      event.window === view.window,
-                      view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return event }
+                      event.window === view.window else { return event }
+                self.textGestureGeneration = nil
                 // PDFKit's document subview owns text gestures. Read its completed selection
                 // on the next run-loop turn rather than intercepting its mouse handling.
-                self.scheduleTextSelection()
+                self.scheduleTextSelection(previousSelection: self.textGestureSelection)
                 return event
             }
             parent.navigation.scheduleRefresh()
@@ -224,22 +316,28 @@ struct PDFReviewView: NSViewRepresentable {
         @objc private func pdfChanged(_ notification: Notification) { parent.navigation.scheduleRefresh() }
         @objc private func selectionChanged(_ notification: Notification) { parent.navigation.scheduleRefresh() }
 
-        func scheduleTextSelection() {
-            guard let document = container?.pdfView.document else { return }
+        func scheduleTextSelection(previousSelection: String? = nil) {
+            guard parent.selectionMode == .text, parent.interactionsEnabled,
+                  let document = container?.pdfView.document else { return }
             let buildID = parent.buildID
+            let generation = selectionGeneration
             DispatchQueue.main.async { [weak self, weak document] in
                 guard let self, let document,
                       self.container?.pdfView.document === document,
                       self.parent.document === document,
-                      self.parent.buildID == buildID else {
+                      self.parent.buildID == buildID,
+                      self.parent.selectionMode == .text, self.parent.interactionsEnabled,
+                      self.selectionGeneration == generation else {
                     DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["build_id": buildID ?? "", "reason": "stale_document"])
                     return
                 }
+                if let previousSelection, previousSelection == self.selectionSnapshot() { return }
                 self.captureTextSelection(force: false)
             }
         }
 
         func tearDown() {
+            selectionGeneration = UUID(); textGestureGeneration = nil
             NotificationCenter.default.removeObserver(self)
             if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
             eventMonitor = nil
@@ -255,7 +353,7 @@ struct PDFReviewView: NSViewRepresentable {
                 if !finished { DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "empty_selection"]) }
             }
             DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "text", "result": "started", "build_id": parent.buildID ?? ""])
-            guard parent.interactionsEnabled,
+            guard parent.selectionMode == .text, parent.interactionsEnabled,
                   let view = container?.pdfView, let document = view.document,
                   parent.document === document,
                   let selection = view.currentSelection,
@@ -263,7 +361,7 @@ struct PDFReviewView: NSViewRepresentable {
             guard selection.pages.count == 1, let page = selection.pages.first else {
                 finished = true
                 DiagnosticsStore.shared.record("pdf.selection_rejected", fields: ["action_id": actionID, "reason": "multiple_pages"])
-                parent.onError("ページをまたぐ場合は、ページごとにコメントを付けてください。")
+                parent.onError("文章の修正は、1ページ内の文字を選択してください。")
                 return
             }
             guard let index = PDFReviewGeometry.pageIndex(of: page, in: document) else {
@@ -285,9 +383,9 @@ struct PDFReviewView: NSViewRepresentable {
             lastSelectionSignature = signature
             var anchor = ReviewAnchor(kind: "text", page: number, rects: rects, quote: quote, buildId: parent.buildID,
                                       pageWidth: bounds.width, pageHeight: bounds.height, rotation: page.rotation)
-            if let fullText = page.string, let range = fullText.range(of: quote) {
-                anchor.before = String(fullText[..<range.lowerBound].suffix(100))
-                anchor.after = String(fullText[range.upperBound...].prefix(100))
+            if let context = PDFReviewGeometry.textContext(selection: selection, page: page, quote: quote) {
+                anchor.before = context.before
+                anchor.after = context.after
             }
             ReviewDiagnosticContext.$actionID.withValue(actionID) { parent.onSelection(anchor, nil) }
             finished = true
@@ -297,7 +395,7 @@ struct PDFReviewView: NSViewRepresentable {
         func captureRegion(page: PDFPage, rect: NSRect) {
             let actionID = UUID().uuidString
             DiagnosticsStore.shared.record("pdf.selection", fields: ["action_id": actionID, "kind": "region", "result": "started", "build_id": parent.buildID ?? ""])
-            guard parent.interactionsEnabled, let document = container?.pdfView.document,
+            guard parent.selectionMode == .region, parent.interactionsEnabled, let document = container?.pdfView.document,
                   parent.document === document,
                   let index = PDFReviewGeometry.pageIndex(of: page, in: document),
                   let normalized = PDFReviewGeometry.normalizedRect(rect, pageBounds: page.bounds(for: .mediaBox)) else {
@@ -306,8 +404,8 @@ struct PDFReviewView: NSViewRepresentable {
             }
             let bounds = page.bounds(for: .mediaBox)
             let clippedRect = rect.standardized.intersection(bounds)
-            // A single region tool covers both prose and figures. Keep any
-            // extractable text for source lookup, alongside the visual crop.
+            // Region selection is only for comments on prose and figures.
+            // Direct prose edits use PDFKit's exact text selection separately.
             let quote = String((page.selection(for: clippedRect)?.string ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines).prefix(20_000))
             let anchor = ReviewAnchor(kind: "region", page: index + 1,
@@ -332,7 +430,9 @@ struct PDFReviewView: NSViewRepresentable {
                 comment.status != "resolved" && comment.anchor.kind != "document" &&
                 comment.stale != true && comment.anchor.buildId == parent.buildID
             }
+            let pending = parent.pendingEdits.filter { $0.anchor.buildId == parent.buildID }
             let signature = (parent.buildID ?? "") + eligible.map { "\($0.id)|\($0.status)|\($0.anchor.rects)|\($0.text)" }.joined(separator: "\n")
+                + pending.map { "pending|\($0.id)|\($0.anchor.page ?? 0)|\($0.anchor.rects)|\($0.replacement)" }.joined(separator: "\n")
             guard signature != annotationSignature, let document = container?.pdfView.document else { return }
             annotationSignature = signature
             removeAnnotations()
@@ -348,6 +448,24 @@ struct PDFReviewView: NSViewRepresentable {
                     annotation.shouldPrint = false
                     let border = PDFBorder()
                     border.lineWidth = 0.5
+                    annotation.border = border
+                    page.addAnnotation(annotation)
+                    annotations.append((page, annotation))
+                }
+            }
+            // Display-only marks keep the PDF's original text and geometry.
+            // The source is already saved; a manual build refreshes the PDF.
+            for edit in pending {
+                guard let number = edit.anchor.page, number > 0, number <= document.pageCount,
+                      let page = document.page(at: number - 1) else { continue }
+                for normalized in edit.anchor.rects {
+                    let rect = PDFReviewGeometry.pageRect(from: normalized, pageBounds: page.bounds(for: .mediaBox))
+                    let annotation = PDFAnnotation(bounds: rect, forType: .square, withProperties: nil)
+                    annotation.color = NSColor.systemBlue.withAlphaComponent(0.6)
+                    annotation.interiorColor = NSColor.systemBlue.withAlphaComponent(0.08)
+                    annotation.contents = "原稿に保存済み・PDF未反映\n" + edit.replacement
+                    annotation.shouldPrint = false
+                    let border = PDFBorder(); border.lineWidth = 0.75
                     annotation.border = border
                     page.addAnnotation(annotation)
                     annotations.append((page, annotation))

@@ -12,6 +12,7 @@ final class ReviewAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting { return .terminateLater }
+        if ReviewModel.shared.preventTerminationForTextEdit() { return .terminateCancel }
         quitting = true
         Task { @MainActor in
             await ReviewModel.shared.stop()
@@ -53,7 +54,7 @@ struct LaTeXReviewApplication: App {
             }
             CommandMenu("レビュー") {
                 Button("文書全体にコメント") { model.documentComment() }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.busy || model.state?.project == nil)
-                Button("コメントを保存") { model.saveComment() }.keyboardShortcut(.return, modifiers: .command).disabled(model.busy || model.draftAnchor == nil)
+                Button("コメントを保存") { model.saveComment() }.keyboardShortcut(.return, modifiers: .command).disabled(model.busy || model.showingTextEdit || model.draftAnchor == nil)
                 Button("選択したコメントをCodexへ") { model.revise() }.keyboardShortcut(.return, modifiers: [.command, .shift]).disabled(model.busy || model.selectedCommentIDs.isEmpty)
                 Divider()
                 Button("処理を停止") { model.cancelJob() }.disabled(model.state?.job?.status != "running")

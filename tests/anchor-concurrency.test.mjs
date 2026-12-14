@@ -148,3 +148,69 @@ test('照合中に原稿が変更されPDFが古くなったら候補を返さ�
     assert.equal((await setup.request('/api/anchor', { anchor: setup.anchor })).status, 409);
   } finally { hold.release(); await preview?.catch(() => {}); hold.restore(); await setup.cleanup(); }
 });
+
+test('待機中のpreviewは直接修正後のrevisionを上書きせず古い候補を返さない', { timeout: 10000 }, async t => {
+  const setup = await fixture();
+  const prepared = await setup.request('/api/text-edits/prepare', { anchor: setup.anchor });
+  assert.equal(prepared.data.supported, true, prepared.data.reason);
+  const hold = holdNextSourceRead(t, setup.project);
+  let preview;
+  try {
+    preview = setup.request('/api/anchor', { anchor: setup.anchor });
+    await hold.started;
+    const applied = await setup.request('/api/text-edits/apply', { id: prepared.data.id, replacement: '修正された本文の新しい内容です。' });
+    assert.equal(applied.status, 200);
+    const revision = applied.data.project.textEditRevision;
+    hold.release();
+    const response = await preview;
+    assert.equal(response.status, 409); assert.equal(response.data.file, undefined);
+    const state = await setup.app.getState();
+    assert.equal(state.project.textEditRevision, revision);
+    assert.equal(state.project.pdfReviewReady, true);
+    assert.equal(state.textEditPending[0].replacement, '修正された本文の新しい内容です。');
+    const current = await setup.request('/api/anchor', { anchor: setup.anchor });
+    assert.equal(current.status, 200); assert.equal(current.data, null);
+  } finally { hold.release(); await preview?.catch(() => {}); hold.restore(); await setup.cleanup(); }
+});
+
+test('コメント作成と再選択のJSON確定直前に外部変更されたら本文・位置・画像を一切変更しない', { timeout: 10000 }, async t => {
+  const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  for (const reanchor of [false, true]) {
+    const setup = await fixture();
+    let pending, release;
+    const originalWrite = fs.writeFile;
+    let entered, held = false;
+    const started = new Promise(resolve => { entered = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    let mock;
+    try {
+      const added = await setup.request('/api/comments', { text: '保持する元のコメントです。', anchor: setup.anchor, imageData: pixel });
+      assert.equal(added.status, 201);
+      const id = added.data.comments[0].id, store = path.join(setup.project, '.latex-review/comments.json');
+      const before = await fs.readFile(store), beforeImages = await fs.readdir(path.join(setup.project, '.latex-review/images'));
+      mock = t.mock.method(fs, 'writeFile', async function(file, ...args) {
+        const result = await originalWrite.call(this, file, ...args);
+        if (!held && path.dirname(file) === path.join(setup.project, '.latex-review') && path.basename(file).startsWith('.comments-')) {
+          held = true; entered(); await gate;
+        }
+        return result;
+      });
+      const anchor = { ...setup.anchor, kind: 'region', rects: [{ x: 0.2, y: 0.3, width: 0.4, height: 0.08 }] };
+      pending = setup.request(reanchor ? `/api/comments/${id}` : '/api/comments', { anchor, imageData: pixel, text: '確定前なので保存してはいけないコメントです。' }, reanchor ? 'PATCH' : 'POST');
+      await started;
+      assert.deepEqual((await setup.app.getState()).comments, added.data.comments, '未確定レコードをpollへ公開しない');
+      const file = path.join(setup.project, 'main.tex'), stat = await fs.stat(file), contents = await fs.readFile(file, 'utf8');
+      await fs.writeFile(file, contents.replace('最初', '外部'));
+      await fs.utimes(file, stat.atime, stat.mtime);
+      release();
+      const response = await pending;
+      assert.equal(response.status, 409);
+      assert.deepEqual(await fs.readFile(store), before);
+      assert.deepEqual(await fs.readdir(path.join(setup.project, '.latex-review/images')), beforeImages, '拒否した新画像を残さず、元画像を保持');
+      const state = await setup.app.getState();
+      assert.equal(state.comments.length, 1); assert.equal(state.comments[0].text, '保持する元のコメントです。');
+      assert.deepEqual(state.comments[0].anchor, added.data.comments[0].anchor);
+      assert.equal((await fs.readdir(path.join(setup.project, '.latex-review'))).some(name => name.startsWith('.comments-')), false);
+    } finally { release(); await pending?.catch(() => {}); mock?.mock.restore(); await setup.cleanup(); }
+  }
+});
